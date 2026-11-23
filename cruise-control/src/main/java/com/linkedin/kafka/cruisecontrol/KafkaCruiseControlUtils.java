@@ -22,6 +22,7 @@ import com.linkedin.kafka.cruisecontrol.analyzer.goals.PreferredLeaderElectionGo
 import com.linkedin.kafka.cruisecontrol.config.KafkaCruiseControlConfig;
 import com.linkedin.kafka.cruisecontrol.config.constants.AnalyzerConfig;
 import com.linkedin.kafka.cruisecontrol.config.constants.ExecutorConfig;
+import com.linkedin.kafka.cruisecontrol.config.constants.MonitorConfig;
 import com.linkedin.kafka.cruisecontrol.config.constants.WebServerConfig;
 import com.linkedin.kafka.cruisecontrol.exception.PartitionNotExistsException;
 import com.linkedin.kafka.cruisecontrol.exception.SamplingException;
@@ -548,12 +549,14 @@ public final class KafkaCruiseControlUtils {
    * Parse Admin configs based on the given {@link KafkaCruiseControlConfig configs}.
    *
    * Note some Kafka client configs are overwritten by Cruise Control specific configs (e.g. {@code request.timeout.ms} with
-   * {@code admin.client.request.timeout.ms}).
+   * {@code admin.client.request.timeout.ms}). The {@code client.id} of the Admin is {@code <client.id>-admin-<componentName>},
+   * so that the admin clients of different components do not share an id.
    *
    * @param configs Configs to be used for parsing Admin configs.
+   * @param componentName Name of the Cruise Control component that uses the Admin client, e.g. "executor".
    * @return Admin configs.
    */
-  public static Map<String, Object> parseAdminClientConfigs(KafkaCruiseControlConfig configs) {
+  public static Map<String, Object> parseAdminClientConfigs(KafkaCruiseControlConfig configs, String componentName) {
     Set<String> adminClientConfigNames = AdminClientConfig.configNames();
     Map<String, Object> adminClientConfigs = new HashMap<>();
     configs.mergedConfigValues().forEach((name, value) -> {
@@ -562,8 +565,8 @@ public final class KafkaCruiseControlUtils {
       }
     });
     // Several admin clients live at the same time, and a shared client.id clashes on JMX app-info and metrics.
-    // Leave it unset, so that each admin client gets its own default id.
-    adminClientConfigs.remove(AdminClientConfig.CLIENT_ID_CONFIG);
+    // Give each admin client the name of its component.
+    adminClientConfigs.put(AdminClientConfig.CLIENT_ID_CONFIG, configs.getString(MonitorConfig.CLIENT_ID_CONFIG) + "-admin-" + componentName);
     // Override Kafka's standard `request.timeout.ms` config (default 30s) with Cruise Control's `admin.client.request.timeout.ms`
     // config (default 3 min) to allow longer admin operations.
     adminClientConfigs.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, configs.getInt(ExecutorConfig.ADMIN_CLIENT_REQUEST_TIMEOUT_MS_CONFIG));
