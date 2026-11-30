@@ -168,7 +168,7 @@ public final class ExecutorState {
                         Set<Integer> recentlyDemotedBrokers,
                         Set<Integer> recentlyRemovedBrokers,
                         boolean isTriggeredByUserRequest,
-                        long startMs) {
+                        long taskStartMs) {
     _state = state;
     _executionTasksSummary = executionTasksSummary;
     _executionConcurrencySummary = executionConcurrencySummary;
@@ -177,7 +177,7 @@ public final class ExecutorState {
     _recentlyDemotedBrokers = recentlyDemotedBrokers;
     _recentlyRemovedBrokers = recentlyRemovedBrokers;
     _isTriggeredByUserRequest = isTriggeredByUserRequest;
-    _taskStartMs = startMs;
+    _taskStartMs = taskStartMs;
   }
 
   /**
@@ -195,7 +195,7 @@ public final class ExecutorState {
                              recentlyDemotedBrokers,
                              recentlyRemovedBrokers,
                              false,
-                             0);
+                             -1);
   }
 
   /**
@@ -204,7 +204,7 @@ public final class ExecutorState {
    * @param recentlyDemotedBrokers Recently demoted broker IDs.
    * @param recentlyRemovedBrokers Recently removed broker IDs.
    * @param isTriggeredByUserRequest Whether the execution is triggered by a user request.
-   * @param startMs The time this execution task started, in milliseconds.
+   * @param taskStartMs The time this execution task started, in milliseconds.
    * @return Executor state when the execution is starting.
    */
   public static ExecutorState executionStarting(String uuid,
@@ -212,7 +212,7 @@ public final class ExecutorState {
                                                 Set<Integer> recentlyDemotedBrokers,
                                                 Set<Integer> recentlyRemovedBrokers,
                                                 boolean isTriggeredByUserRequest,
-                                                long startMs) {
+                                                long taskStartMs) {
     return new ExecutorState(State.STARTING_EXECUTION,
                              null,
                              null,
@@ -221,7 +221,7 @@ public final class ExecutorState {
                              recentlyDemotedBrokers,
                              recentlyRemovedBrokers,
                              isTriggeredByUserRequest,
-                             startMs);
+                             taskStartMs);
   }
 
   /**
@@ -230,7 +230,7 @@ public final class ExecutorState {
    * @param recentlyDemotedBrokers Recently demoted broker IDs.
    * @param recentlyRemovedBrokers Recently removed broker IDs.
    * @param isTriggeredByUserRequest Whether the execution is triggered by a user request.
-   * @param startMs The time this execution task started, in milliseconds.
+   * @param taskStartMs The time this execution task started, in milliseconds.
    * @return Executor state when initializing proposal execution.
    */
   public static ExecutorState initializeProposalExecution(String uuid,
@@ -238,7 +238,7 @@ public final class ExecutorState {
                                                           Set<Integer> recentlyDemotedBrokers,
                                                           Set<Integer> recentlyRemovedBrokers,
                                                           boolean isTriggeredByUserRequest,
-                                                          long startMs) {
+                                                          long taskStartMs) {
     return new ExecutorState(State.INITIALIZING_PROPOSAL_EXECUTION,
                              null,
                              null,
@@ -247,7 +247,7 @@ public final class ExecutorState {
                              recentlyDemotedBrokers,
                              recentlyRemovedBrokers,
                              isTriggeredByUserRequest,
-                             startMs);
+                             taskStartMs);
   }
 
   /**
@@ -256,7 +256,7 @@ public final class ExecutorState {
    * @param recentlyDemotedBrokers Recently demoted broker IDs.
    * @param recentlyRemovedBrokers Recently removed broker IDs.
    * @param isTriggeredByUserRequest Whether the execution is triggered by a user request.
-   * @param startMs The time this execution task started, in milliseconds.
+   * @param taskStartMs The time this execution task started, in milliseconds.
    * @return Executor state when generating proposals for execution.
    */
   public static ExecutorState generatingProposalsForExecution(String uuid,
@@ -264,7 +264,7 @@ public final class ExecutorState {
                                                               Set<Integer> recentlyDemotedBrokers,
                                                               Set<Integer> recentlyRemovedBrokers,
                                                               boolean isTriggeredByUserRequest,
-                                                              long startMs) {
+                                                              long taskStartMs) {
     return new ExecutorState(State.GENERATING_PROPOSALS_FOR_EXECUTION,
                              null,
                              null,
@@ -273,7 +273,7 @@ public final class ExecutorState {
                              recentlyDemotedBrokers,
                              recentlyRemovedBrokers,
                              isTriggeredByUserRequest,
-                             startMs);
+                             taskStartMs);
   }
 
   /**
@@ -285,7 +285,7 @@ public final class ExecutorState {
    * @param recentlyDemotedBrokers Recently demoted broker IDs.
    * @param recentlyRemovedBrokers Recently removed broker IDs.
    * @param isTriggeredByUserRequest Whether the execution is triggered by a user request.
-   * @param startMs The time this execution task started, in milliseconds.
+   * @param taskStartMs The time this execution task started, in milliseconds.
    * @return Executor state when execution is in progress.
    */
   public static ExecutorState operationInProgress(State state,
@@ -296,7 +296,7 @@ public final class ExecutorState {
                                                   Set<Integer> recentlyDemotedBrokers,
                                                   Set<Integer> recentlyRemovedBrokers,
                                                   boolean isTriggeredByUserRequest,
-                                                  long startMs) {
+                                                  long taskStartMs) {
     if (!IN_PROGRESS_STATES.contains(state)) {
       throw new IllegalArgumentException(String.format("%s is not an operation-in-progress executor state %s.", state, IN_PROGRESS_STATES));
     }
@@ -308,7 +308,7 @@ public final class ExecutorState {
                              recentlyDemotedBrokers,
                              recentlyRemovedBrokers,
                              isTriggeredByUserRequest,
-                             startMs);
+                             taskStartMs);
   }
 
   /**
@@ -360,6 +360,10 @@ public final class ExecutorState {
 
   public Set<Integer> recentlyRemovedBrokers() {
     return _recentlyRemovedBrokers;
+  }
+
+  public long taskStartMs() {
+    return _taskStartMs;
   }
 
   public ExecutionTasksSummary executionTasksSummary() {

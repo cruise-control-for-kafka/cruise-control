@@ -562,32 +562,32 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
   }
 
   @Test
-  public void testStartMsField() throws OngoingExecutionException {
+  public void testTaskStartMsField() throws OngoingExecutionException {
     MockTime time = new MockTime();
     Executor executor = new Executor(new KafkaCruiseControlConfig(getExecutorProperties()), time, new MetricRegistry(),
                                     null, EasyMock.mock(MetadataAdminClient.class), null,
                                     EasyMock.mock(AnomalyDetectorManager.class));
     // Check time is not set when no task in progress
-    assertNull(getStartMs(executor.state()));
+    assertEquals(executor.state().taskStartMs(), -1L);
 
     // Check time is set to current time once a execution starts
-    executor.setGeneratingProposalsForExecution(RANDOM_UUID, () -> "reason", false);
     long firstStartMs = time.milliseconds();
-    assertEquals(Long.valueOf(firstStartMs), getStartMs(executor.state()));
+    executor.setGeneratingProposalsForExecution(RANDOM_UUID, () -> "reason", false);
+    assertEquals(firstStartMs, executor.state().taskStartMs());
 
     // Reset back to no task in progress, check time is not set
     executor.failGeneratingProposalsForExecution(RANDOM_UUID);
-    assertNull(getStartMs(executor.state()));
+    assertEquals(executor.state().taskStartMs(), -1L);
 
     // Check time updates when starting a new execution
     long clockAdvanceMs = 10_000L;
     time.sleep(clockAdvanceMs);
     executor.setGeneratingProposalsForExecution(RANDOM_UUID, () -> "reason", false);
-    assertEquals(Long.valueOf(firstStartMs + clockAdvanceMs), getStartMs(executor.state()));
+    assertEquals(firstStartMs + clockAdvanceMs, executor.state().taskStartMs());
   }
 
   @Test
-  public void testStartMsFieldPersists() throws OngoingExecutionException {
+  public void testTaskStartMsFieldPersists() throws OngoingExecutionException {
     // same setup as in testTimeoutAndExecutionStop()
     createTopics(0);
     ExecutionProposal proposal =
@@ -620,9 +620,9 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
     executor.setUserTaskManager(mockUserTaskManager);
 
     // Same check as in previous test, make sure time is initialized properly
-    executor.setGeneratingProposalsForExecution(RANDOM_UUID, () -> "reason", false);
     long firstStartMs = time.milliseconds();
-    assertEquals(Long.valueOf(firstStartMs), getStartMs(executor.state()));
+    executor.setGeneratingProposalsForExecution(RANDOM_UUID, () -> "reason", false);
+    assertEquals(firstStartMs, executor.state().taskStartMs());
 
     // Advance clock and move to next state
     time.sleep(10_000L);
@@ -645,25 +645,16 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
                   "Leader movement task did not start within the time limit",
                   EXECUTION_DEADLINE_MS, EXECUTION_SHORT_CHECK_MS);
     // Check that the state's startMs has not changed
-    assertEquals(Long.valueOf(firstStartMs), getStartMs(executor.state()));
+    assertEquals(firstStartMs, executor.state().taskStartMs());
     // Also check that startMs is consistent when no state transitions occur
     time.sleep(10_000L);
-    assertEquals(Long.valueOf(firstStartMs), getStartMs(executor.state()));
+    assertEquals(firstStartMs, executor.state().taskStartMs());
 
     executor.userTriggeredStopExecution(false);
     waitUntilTrue(() -> (!executor.hasOngoingExecution() && executor.state().state() == ExecutorState.State.NO_TASK_IN_PROGRESS),
                   "Proposal execution did not finish within the time limit",
                   EXECUTION_DEADLINE_MS, EXECUTION_REGULAR_CHECK_MS);
     EasyMock.verify(mockMetadataClient, mockLoadMonitor, mockAnomalyDetectorManager, mockUserTaskInfo, mockUserTaskManager);
-  }
-
-  private static Long getStartMs(ExecutorState state) {
-    Number value = (Number) state.getJsonStructure(false).get("taskStartMs");
-    if (value == null) {
-      return null;
-    } else {
-      return value.longValue();
-    }
   }
 
   /**
