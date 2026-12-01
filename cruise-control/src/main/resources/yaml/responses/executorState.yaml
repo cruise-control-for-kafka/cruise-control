@@ -30,6 +30,9 @@ ExecutorState:
       items:
         type: integer
         format: int32
+    taskStartMs:
+      type: integer
+      format: int64
     # leadership information
     numTotalLeadershipMovements:
       type: integer
