@@ -568,7 +568,7 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
                                     null, EasyMock.mock(MetadataAdminClient.class), null,
                                     EasyMock.mock(AnomalyDetectorManager.class));
     // Check time is not set when no task in progress
-    assertEquals(executor.state().taskStartMs(), -1L);
+    assertEquals(-1L, executor.state().taskStartMs());
 
     // Check time is set to current time once a execution starts
     long firstStartMs = time.milliseconds();
@@ -577,7 +577,7 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
 
     // Reset back to no task in progress, check time is not set
     executor.failGeneratingProposalsForExecution(RANDOM_UUID);
-    assertEquals(executor.state().taskStartMs(), -1L);
+    assertEquals(-1L, executor.state().taskStartMs());
 
     // Check time updates when starting a new execution
     long clockAdvanceMs = 10_000L;
@@ -654,6 +654,7 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
     waitUntilTrue(() -> (!executor.hasOngoingExecution() && executor.state().state() == ExecutorState.State.NO_TASK_IN_PROGRESS),
                   "Proposal execution did not finish within the time limit",
                   EXECUTION_DEADLINE_MS, EXECUTION_REGULAR_CHECK_MS);
+    assertEquals(-1L, executor.state().taskStartMs());
     EasyMock.verify(mockMetadataClient, mockLoadMonitor, mockAnomalyDetectorManager, mockUserTaskInfo, mockUserTaskManager);
   }
 

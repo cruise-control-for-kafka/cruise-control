@@ -117,7 +117,7 @@ public class Executor {
   private volatile ExecutorState _executorState;
   private volatile String _uuid;
   private volatile Supplier<String> _reasonSupplier;
-  private volatile long _taskStartMs;
+  private volatile long _taskStartMs = -1L;
   private final ExecutorNotifier _executorNotifier;
 
   private final AtomicInteger _numExecutionStopped;
