@@ -15,6 +15,7 @@ import com.linkedin.kafka.cruisecontrol.config.KafkaCruiseControlConfig;
 import com.linkedin.kafka.cruisecontrol.exception.BrokerCapacityResolutionException;
 import com.linkedin.kafka.cruisecontrol.model.Broker;
 import com.linkedin.kafka.cruisecontrol.model.ClusterModel;
+import com.linkedin.kafka.cruisecontrol.model.Disk;
 import com.linkedin.kafka.cruisecontrol.model.ModelUtils;
 import com.linkedin.kafka.cruisecontrol.monitor.metricdefinition.KafkaMetricDef;
 import java.util.Arrays;
@@ -347,9 +348,14 @@ public final class MonitorUtils {
    * @param cluster Kafka cluster.
    */
   static void setBadBrokerState(ClusterModel clusterModel, Cluster cluster) {
-    MonitorUtils.deadBrokersWithReplicas(cluster).forEach(brokerId -> clusterModel.setBrokerState(brokerId, Broker.State.DEAD));
+    for (Integer brokerId : MonitorUtils.deadBrokersWithReplicas(cluster)) {
+      if (clusterModel.broker(brokerId) != null) {
+        clusterModel.setBrokerState(brokerId, Broker.State.DEAD);
+      }
+    }
     for (Integer brokerId : MonitorUtils.brokersWithOfflineReplicas(cluster)) {
-      if (clusterModel.broker(brokerId).isAlive()) {
+      Broker broker = clusterModel.broker(brokerId);
+      if (broker != null && broker.isAlive()) {
         clusterModel.setBrokerState(brokerId, Broker.State.BAD_DISKS);
       }
     }
@@ -386,7 +392,13 @@ public final class MonitorUtils {
               }
             }
           } else {
-            clusterModel.broker(brokerId).disk(logdir).setState(DEAD);
+            Broker broker = clusterModel.broker(brokerId);
+            Disk disk = broker.disk(logdir);
+            if (disk == null) {
+              broker.addDeadDisk(logdir);
+            } else {
+              disk.setState(DEAD);
+            }
           }
         });
       } catch (TimeoutException te) {
