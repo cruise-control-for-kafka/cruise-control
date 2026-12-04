@@ -1,6 +1,17 @@
 /*
  * Copyright 2019 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
  *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.analyzer.goals;
@@ -36,6 +47,8 @@ import static com.linkedin.kafka.cruisecontrol.analyzer.ActionAcceptance.ACCEPT;
 import static com.linkedin.kafka.cruisecontrol.analyzer.ActionAcceptance.REPLICA_REJECT;
 import static com.linkedin.kafka.cruisecontrol.analyzer.goals.GoalUtils.averageDiskUtilizationPercentage;
 import static com.linkedin.kafka.cruisecontrol.analyzer.goals.GoalUtils.diskUtilizationPercentage;
+import static com.linkedin.kafka.cruisecontrol.analyzer.goals.GoalUtils.intraBrokerDiskBalanceLowerThreshold;
+import static com.linkedin.kafka.cruisecontrol.analyzer.goals.GoalUtils.intraBrokerDiskBalanceUpperThreshold;
 import static com.linkedin.kafka.cruisecontrol.analyzer.goals.GoalUtils.replicaSortName;
 import static java.lang.Math.abs;
 
@@ -47,7 +60,6 @@ import static java.lang.Math.abs;
  */
 public class IntraBrokerDiskUsageDistributionGoal extends AbstractGoal {
   private static final Logger LOG = LoggerFactory.getLogger(IntraBrokerDiskUsageDistributionGoal.class);
-  private static final double BALANCE_MARGIN = 0.9;
   private static final long PER_DISK_SWAP_TIMEOUT_MS = 500L;
   private static final Resource RESOURCE = Resource.DISK;
   private final Map<Broker, Double> _balanceUpperThresholdByBroker;
@@ -78,18 +90,17 @@ public class IntraBrokerDiskUsageDistributionGoal extends AbstractGoal {
 
   /**
    * Initialize the utilization thresholds.
-   * To avoid churns, we add a balance margin to the user specified rebalance threshold. e.g. when user sets the
-   * threshold to be resourceBalancePercentage, we use (resourceBalancePercentage-1)*balanceMargin instead.
+   *
    * @param clusterModel The state of the cluster.
    * @param optimizationOptions Options to take into account during optimization.
    */
   @Override
   protected void initGoalState(ClusterModel clusterModel, OptimizationOptions optimizationOptions) {
-    double balancePercentageWithMargin = (_balancingConstraint.resourceBalancePercentage(RESOURCE) - 1) * BALANCE_MARGIN;
+    double balancePercentage = _balancingConstraint.intraBrokerDiskBalancePercentage();
     for (Broker broker : brokersToBalance(clusterModel)) {
       double averageDiskUtilization = averageDiskUtilizationPercentage(broker);
-      _balanceUpperThresholdByBroker.put(broker, averageDiskUtilization * (1 + balancePercentageWithMargin));
-      _balanceLowerThresholdByBroker.put(broker, averageDiskUtilization * Math.max(0, (1 - balancePercentageWithMargin)));
+      _balanceUpperThresholdByBroker.put(broker, intraBrokerDiskBalanceUpperThreshold(averageDiskUtilization, balancePercentage));
+      _balanceLowerThresholdByBroker.put(broker, intraBrokerDiskBalanceLowerThreshold(averageDiskUtilization, balancePercentage));
     }
 
     // Sort all the replicas for each disk based on disk utilization.
