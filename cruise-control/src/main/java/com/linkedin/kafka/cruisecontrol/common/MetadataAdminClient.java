@@ -21,7 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import com.linkedin.kafka.cruisecontrol.monitor.MonitorUtils;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.DescribeClusterResult;
 import org.apache.kafka.clients.admin.ListTopicsOptions;
@@ -42,24 +44,38 @@ public class MetadataAdminClient {
   private static final Logger LOG = LoggerFactory.getLogger(MetadataAdminClient.class);
 
   private final Admin _adminClient;
-  private volatile Cluster _cachedCluster;
+  private volatile ClusterAndGeneration _cachedCluster;
+  private final long _metadataTTL;
+  private final AtomicInteger _metadataGeneration;
+  private long _lastRefreshMs;
 
   /**
    * Creates a new MetadataAdminClient.
    *
    * @param adminClient The Admin client to use for fetching cluster metadata.
+   * @param metadataTTL Maximum age of cached metadata in milliseconds before a refresh is triggered.
    */
-  public MetadataAdminClient(Admin adminClient) {
+  public MetadataAdminClient(Admin adminClient, long metadataTTL) {
     _adminClient = adminClient;
+    _metadataTTL = metadataTTL;
+    _metadataGeneration = new AtomicInteger(0);
+    _lastRefreshMs = -1;
+    // Ensure that the initial cluster metadata is valid.
+    cluster();
   }
 
   /**
    * Fetches the current metadata for the Kafka cluster.
-   * Falls back to cached metadata if the refresh fails.
+   * Falls back to cached metadata if the refresh fails or if the TTL has not expired.
    *
-   * @return a {@link Cluster} containing the cluster ID, broker nodes, and partition information for all topics
+   * @return a {@link Cluster} containing the cluster ID, broker nodes, and partition information for all topics.
    */
-  public Cluster cluster() {
+  public synchronized Cluster cluster() {
+    long now = System.currentTimeMillis();
+    if (_cachedCluster != null && (now - _lastRefreshMs) < _metadataTTL) {
+      return _cachedCluster.cluster();
+    }
+
     try {
       Set<String> topicNames = _adminClient.listTopics(new ListTopicsOptions().listInternal(true)).names().get();
 
@@ -68,7 +84,6 @@ public class MetadataAdminClient {
       DescribeClusterResult describeResult = _adminClient.describeCluster();
       Collection<Node> nodes = describeResult.nodes().get();
       String clusterId = describeResult.clusterId().get();
-      Set<Integer> liveNodeIds = nodes.stream().map(Node::id).collect(Collectors.toSet());
 
       List<PartitionInfo> partitionInfos = new ArrayList<>();
 
@@ -81,17 +96,25 @@ public class MetadataAdminClient {
           Node[] replicas = replicaList.toArray(Node[]::new);
           Node[] isr = partInfo.isr().toArray(Node[]::new);
 
-          // TopicPartitionInfo doesn't expose offline replicas so we derive them from live broker set.
+          // TopicPartitionInfo doesn't expose offline replicas directly, so treat any replica
+          // not in the ISR as offline. This catches both dead brokers and disk failures on live brokers.
+          Set<Integer> isrIds = partInfo.isr().stream().map(Node::id).collect(Collectors.toSet());
           Node[] offlineReplicas = replicaList.stream()
-              .filter(r -> !liveNodeIds.contains(r.id()))
+              .filter(r -> !isrIds.contains(r.id()))
               .toArray(Node[]::new);
 
           partitionInfos.add(new PartitionInfo(desc.name(), partInfo.partition(), leader, replicas, isr, offlineReplicas));
         }
       }
 
-      _cachedCluster = new Cluster(clusterId, nodes, partitionInfos, Collections.emptySet(), Collections.emptySet());
-      return _cachedCluster;
+      Cluster newCluster = new Cluster(clusterId, nodes, partitionInfos, Collections.emptySet(), Collections.emptySet());
+      Cluster previousCluster = _cachedCluster != null ? _cachedCluster.cluster() : null;
+      if (previousCluster != null && MonitorUtils.metadataChanged(previousCluster, newCluster)) {
+        _metadataGeneration.incrementAndGet();
+      }
+      _cachedCluster = new ClusterAndGeneration(newCluster, _metadataGeneration.get());
+      _lastRefreshMs = System.currentTimeMillis();
+      return _cachedCluster.cluster();
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         if (_cachedCluster == null) {
@@ -104,6 +127,47 @@ public class MetadataAdminClient {
         }
         LOG.warn("ExecutionException while fetching cluster metadata, using cached cluster metadata", e);
     }
+    return _cachedCluster.cluster();
+  }
+
+  /**
+   * Refresh the metadata if the TTL has expired and return the cluster and generation.
+   *
+   * @return The {@link ClusterAndGeneration} with cluster and generation.
+   */
+  public synchronized ClusterAndGeneration refreshMetadata() {
+    cluster();
     return _cachedCluster;
+  }
+
+  /**
+   * @return The current cluster and generation.
+   */
+  public synchronized ClusterAndGeneration clusterAndGeneration() {
+    return _cachedCluster;
+  }
+
+  public static class ClusterAndGeneration {
+    private final Cluster _cluster;
+    private final int _generation;
+
+    public ClusterAndGeneration(Cluster cluster, int generation) {
+      _cluster = cluster;
+      _generation = generation;
+    }
+
+    /**
+     * @return Kafka cluster.
+     */
+    public Cluster cluster() {
+      return _cluster;
+    }
+
+    /**
+     * @return Model generation of the cluster
+     */
+    public int generation() {
+      return _generation;
+    }
   }
 }

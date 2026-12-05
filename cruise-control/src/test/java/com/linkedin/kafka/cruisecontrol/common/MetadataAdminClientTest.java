@@ -87,7 +87,7 @@ public class MetadataAdminClientTest {
 
     EasyMock.replay(_mockAdmin, listTopicsResult, describeTopicsResult, describeClusterResult);
 
-    Cluster cluster = new MetadataAdminClient(_mockAdmin).cluster();
+    Cluster cluster = new MetadataAdminClient(_mockAdmin, 0).cluster();
 
     EasyMock.verify(_mockAdmin, listTopicsResult, describeTopicsResult, describeClusterResult);
 
@@ -126,7 +126,7 @@ public class MetadataAdminClientTest {
     EasyMock.replay(_mockAdmin, listTopicsResult1, describeTopicsResult, describeClusterResult,
       listTopicsResult2, failingFuture);
 
-    MetadataAdminClient client = new MetadataAdminClient(_mockAdmin);
+    MetadataAdminClient client = new MetadataAdminClient(_mockAdmin, 0);
     Cluster firstCluster = client.cluster();
 
     Cluster cachedCluster = client.cluster();
@@ -151,7 +151,7 @@ public class MetadataAdminClientTest {
 
     EasyMock.replay(_mockAdmin, listTopicsResult, failingFuture);
 
-    MetadataAdminClient client = new MetadataAdminClient(_mockAdmin);
+    MetadataAdminClient client = new MetadataAdminClient(_mockAdmin, 0);
     RuntimeException ex = assertThrows(RuntimeException.class, client::cluster);
     assertTrue(ex.getMessage().contains("no cached metadata available"));
     assertEquals(exception.getClass(), ex.getCause().getClass());

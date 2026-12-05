@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.monitor;
@@ -10,7 +22,7 @@ import com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUnitTestUtils;
 import com.linkedin.cruisecontrol.exception.NotEnoughValidWindowsException;
 import com.linkedin.cruisecontrol.metricdef.MetricDef;
 import com.linkedin.kafka.cruisecontrol.async.progress.OperationProgress;
-import com.linkedin.kafka.cruisecontrol.common.MetadataClient;
+import com.linkedin.kafka.cruisecontrol.common.MetadataAdminClient;
 import com.linkedin.kafka.cruisecontrol.common.Resource;
 import com.linkedin.kafka.cruisecontrol.config.BrokerCapacityConfigFileResolver;
 import com.linkedin.kafka.cruisecontrol.config.KafkaCruiseControlConfig;
@@ -31,7 +43,6 @@ import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
-import org.apache.kafka.clients.Metadata;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.Config;
 import org.apache.kafka.clients.admin.ConfigEntry;
@@ -39,6 +50,7 @@ import org.apache.kafka.clients.admin.DescribeConfigsResult;
 import org.apache.kafka.clients.admin.DescribeLogDirsResult;
 import org.apache.kafka.clients.admin.LogDirDescription;
 import org.apache.kafka.clients.admin.ReplicaInfo;
+import org.apache.kafka.common.Cluster;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.ConfigResource;
@@ -52,7 +64,7 @@ import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUnitTestUtils.w
 import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.CLUSTER_CONFIG;
 import static com.linkedin.kafka.cruisecontrol.common.TestConstants.TOPIC0;
 import static com.linkedin.kafka.cruisecontrol.common.TestConstants.TOPIC1;
-import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.getMetadata;
+import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.getCluster;
 import static com.linkedin.kafka.cruisecontrol.servlet.parameters.ParameterUtils.DEFAULT_START_TIME_FOR_CLUSTER_MODEL;
 import static com.linkedin.kafka.cruisecontrol.servlet.response.ClusterPartitionState.MIN_INSYNC_REPLICAS;
 import static org.apache.kafka.common.KafkaFuture.completedFuture;
@@ -102,7 +114,7 @@ public class LoadMonitorTest {
     CruiseControlUnitTestUtils.populateSampleAggregator(1, 4, aggregator, PE_T1P0, 0, WINDOW_MS, METRIC_DEF);
     CruiseControlUnitTestUtils.populateSampleAggregator(1, 4, aggregator, PE_T1P1, 0, WINDOW_MS, METRIC_DEF);
 
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
     waitForStateUpdate(loadMonitor);
     LoadMonitorState state = loadMonitor.state(clusterAndGeneration.cluster());
     // The load monitor only has an active window. There is no stable window.
@@ -124,7 +136,7 @@ public class LoadMonitorTest {
     CruiseControlUnitTestUtils.populateSampleAggregator(2, 4, aggregator, PE_T1P0, 0, WINDOW_MS, METRIC_DEF);
 
     waitForStateUpdate(loadMonitor);
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
     LoadMonitorState state = loadMonitor.state(clusterAndGeneration.cluster());
     // The load monitor has 1 stable window with 0.5 of valid partitions ratio. Partitions with samples on stable window are valid.
     assertEquals(3, state.numValidPartitions());
@@ -158,7 +170,7 @@ public class LoadMonitorTest {
     CruiseControlUnitTestUtils.populateSampleAggregator(3, 4, aggregator, PE_T1P0, 0, WINDOW_MS, METRIC_DEF);
     CruiseControlUnitTestUtils.populateSampleAggregator(1, 2, aggregator, PE_T1P1, 2, WINDOW_MS, METRIC_DEF);
 
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
     waitForStateUpdate(loadMonitor);
     LoadMonitorState state = loadMonitor.state(clusterAndGeneration.cluster());
     // Partitions with samples on stable window are valid.
@@ -209,7 +221,7 @@ public class LoadMonitorTest {
     CruiseControlUnitTestUtils.populateSampleAggregator(2, 4, aggregator, PE_T0P1, 0, WINDOW_MS, METRIC_DEF);
     CruiseControlUnitTestUtils.populateSampleAggregator(2, 4, aggregator, PE_T1P0, 0, WINDOW_MS, METRIC_DEF);
     // The load monitor has one window with 0.5 valid partitions ratio.
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
     assertFalse(loadMonitor.meetCompletenessRequirements(clusterAndGeneration.cluster(), requirements1));
     assertTrue(loadMonitor.meetCompletenessRequirements(clusterAndGeneration.cluster(), requirements2));
     assertFalse(loadMonitor.meetCompletenessRequirements(clusterAndGeneration.cluster(), requirements3));
@@ -513,20 +525,16 @@ public class LoadMonitorTest {
 
   private TestContext prepareContext(int numWindowToPreserve, boolean isClusterJBOD) {
     // Create mock metadata client.
-    Metadata metadata = getMetadata(Arrays.asList(T0P0, T0P1, T1P0, T1P1));
-    MetadataClient mockMetadataClient = EasyMock.mock(MetadataClient.class);
+    Cluster cluster = getCluster(Arrays.asList(T0P0, T0P1, T1P0, T1P1));
+    MetadataAdminClient mockMetadataClient = EasyMock.mock(MetadataAdminClient.class);
     EasyMock.expect(mockMetadataClient.cluster())
-            .andReturn(metadata.fetch())
+            .andReturn(cluster)
             .anyTimes();
     EasyMock.expect(mockMetadataClient.clusterAndGeneration())
-            .andReturn(new MetadataClient.ClusterAndGeneration(metadata.fetch(), 0))
+            .andReturn(new MetadataAdminClient.ClusterAndGeneration(cluster, 0))
             .anyTimes();
-    EasyMock.expect(mockMetadataClient.metadata()).andReturn(metadata).anyTimes();
     EasyMock.expect(mockMetadataClient.refreshMetadata())
-            .andReturn(new MetadataClient.ClusterAndGeneration(metadata.fetch(), 0))
-            .anyTimes();
-    EasyMock.expect(mockMetadataClient.refreshMetadata(anyLong()))
-            .andReturn(new MetadataClient.ClusterAndGeneration(metadata.fetch(), 0))
+            .andReturn(new MetadataAdminClient.ClusterAndGeneration(cluster, 0))
             .anyTimes();
     EasyMock.replay(mockMetadataClient);
 
@@ -580,7 +588,7 @@ public class LoadMonitorTest {
 
     ModelParameters.init(config);
     loadMonitor.startUp();
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = loadMonitor.refreshClusterAndGeneration();
     waitUntilTrue(() -> (loadMonitor.state(clusterAndGeneration.cluster()).state() == LoadMonitorTaskRunner.LoadMonitorTaskRunnerState.RUNNING),
                   "Load monitor state did not begin running.", WAIT_DEADLINE_MS, CHECK_MS);
 
