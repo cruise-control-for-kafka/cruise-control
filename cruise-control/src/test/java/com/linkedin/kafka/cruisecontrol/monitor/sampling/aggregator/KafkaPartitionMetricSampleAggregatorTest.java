@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.monitor.sampling.aggregator;
@@ -11,27 +23,21 @@ import com.linkedin.cruisecontrol.monitor.sampling.aggregator.Extrapolation;
 import com.linkedin.cruisecontrol.monitor.sampling.aggregator.MetricSampleAggregationResult;
 import com.linkedin.cruisecontrol.monitor.sampling.aggregator.ValuesAndExtrapolations;
 import com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUnitTestUtils;
-import com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils;
 import com.linkedin.kafka.cruisecontrol.async.progress.OperationProgress;
-import com.linkedin.kafka.cruisecontrol.common.MetadataClient;
+import com.linkedin.kafka.cruisecontrol.common.MetadataAdminClient;
 import com.linkedin.kafka.cruisecontrol.config.KafkaCruiseControlConfig;
 import com.linkedin.kafka.cruisecontrol.common.Resource;
 import com.linkedin.kafka.cruisecontrol.monitor.ModelCompletenessRequirements;
 import com.linkedin.kafka.cruisecontrol.monitor.metricdefinition.KafkaMetricDef;
 import com.linkedin.kafka.cruisecontrol.monitor.sampling.holder.PartitionEntity;
 import com.linkedin.kafka.cruisecontrol.monitor.sampling.holder.PartitionMetricSample;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import java.util.SortedSet;
 import java.util.concurrent.TimeUnit;
-import org.apache.kafka.clients.Metadata;
 import org.apache.kafka.common.Cluster;
 import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.protocol.Errors;
-import org.apache.kafka.common.requests.MetadataResponse;
 import org.junit.Test;
 import java.util.Collections;
 import java.util.Map;
@@ -44,10 +50,7 @@ import static com.linkedin.kafka.cruisecontrol.config.constants.MonitorConfig.NU
 import static com.linkedin.kafka.cruisecontrol.config.constants.MonitorConfig.PARTITION_METRICS_WINDOW_MS_CONFIG;
 import static com.linkedin.kafka.cruisecontrol.model.LinearRegressionModelParameters.ModelCoefficient.LEADER_BYTES_OUT;
 import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.getCluster;
-import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.getMetadata;
-import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.NODE_0;
-import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.nodeIds;
-import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.NO_PARTITION_LEADER_EPOCH;
+import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.mockMetadataAdminClient;
 import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUtils.UNIT_INTERVAL_TO_PERCENTAGE;
 import static com.linkedin.kafka.cruisecontrol.monitor.metricdefinition.KafkaMetricDef.CPU_USAGE;
 import static com.linkedin.kafka.cruisecontrol.monitor.metricdefinition.KafkaMetricDef.DISK_USAGE;
@@ -72,14 +75,14 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   @Test
   public void testAggregate() throws NotEnoughValidWindowsException {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(Collections.singleton(TP));
+    Cluster cluster = getCluster(Collections.singleton(TP));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, metricSampleAggregator);
 
     MetricSampleAggregationResult<String, PartitionEntity> result =
-        metricSampleAggregator.aggregate(metadata.fetch(), Long.MAX_VALUE, new OperationProgress());
+        metricSampleAggregator.aggregate(cluster, Long.MAX_VALUE, new OperationProgress());
     Map<PartitionEntity, ValuesAndExtrapolations> valuesAndExtrapolations = result.valuesAndExtrapolations();
 
     assertEquals("The windows should only have one partition", 1, valuesAndExtrapolations.size());
@@ -101,8 +104,8 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     }
 
     // Verify the metric completeness checker state
-    MetadataClient.ClusterAndGeneration clusterAndGeneration =
-        new MetadataClient.ClusterAndGeneration(metadata.fetch(), 1);
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration =
+        new MetadataAdminClient.ClusterAndGeneration(cluster, 1);
     assertEquals(NUM_WINDOWS, metricSampleAggregator.validWindows(clusterAndGeneration.cluster(), 1.0).size());
     Map<Long, Float> monitoredPercentages = metricSampleAggregator.validPartitionRatioByWindows(clusterAndGeneration.cluster());
     for (double percentage : monitoredPercentages.values()) {
@@ -114,38 +117,14 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   @Test
   public void testAggregateWithUpdatedCluster() throws NotEnoughValidWindowsException {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(Collections.singleton(TP));
+    Cluster initialCluster = getCluster(Collections.singleton(TP));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(initialCluster));
 
     populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, metricSampleAggregator);
 
     TopicPartition tp1 = new TopicPartition(TOPIC0 + "1", 0);
     Cluster cluster = getCluster(Arrays.asList(TP, tp1));
-
-    List<MetadataResponse.TopicMetadata> topicMetadata = new ArrayList<>(2);
-    topicMetadata.add(new MetadataResponse.TopicMetadata(Errors.NONE,
-                                                         TOPIC0,
-                                                         false,
-                                                         Collections.singletonList(new MetadataResponse.PartitionMetadata(
-                                                             Errors.NONE, TP, Optional.of(NODE_0.id()),
-                                                             Optional.of(NO_PARTITION_LEADER_EPOCH),
-                                                             nodeIds(), nodeIds(),
-                                                             Collections.emptyList()))));
-    topicMetadata.add(new MetadataResponse.TopicMetadata(Errors.NONE,
-                                                         TOPIC0 + "1",
-                                                         false,
-                                                         Collections.singletonList(new MetadataResponse.PartitionMetadata(
-                                                             Errors.NONE, tp1, Optional.of(NODE_0.id()),
-                                                             Optional.of(NO_PARTITION_LEADER_EPOCH),
-                                                             nodeIds(), nodeIds(),
-                                                             Collections.emptyList()))));
-
-    MetadataResponse metadataResponse = KafkaCruiseControlUtils.prepareMetadataResponse(cluster.nodes(),
-                                                                                        cluster.clusterResource().clusterId(),
-                                                                                        MetadataResponse.NO_CONTROLLER_ID,
-                                                                                        topicMetadata);
-    metadata.update(KafkaCruiseControlUtils.REQUEST_VERSION_UPDATE, metadataResponse, false, 1);
 
     Map<PartitionEntity, ValuesAndExtrapolations> aggregateResult =
         metricSampleAggregator.aggregate(cluster, Long.MAX_VALUE, new OperationProgress()).valuesAndExtrapolations();
@@ -172,26 +151,14 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   @Test
   public void testAggregateWithPartitionExtrapolations() throws NotEnoughValidWindowsException {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(Collections.singleton(TP));
+    Cluster initialCluster = getCluster(Collections.singleton(TP));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(initialCluster));
 
     TopicPartition tp1 = new TopicPartition(TOPIC0, 1);
     Cluster cluster = getCluster(Arrays.asList(TP, tp1));
     PartitionEntity pe1 = new PartitionEntity(tp1);
 
-    List<MetadataResponse.PartitionMetadata> partitionMetadata =
-        Collections.singletonList(new MetadataResponse.PartitionMetadata(Errors.NONE, tp1, Optional.of(NODE_0.id()),
-                                                                         Optional.of(NO_PARTITION_LEADER_EPOCH),
-                                                                         nodeIds(), nodeIds(), Collections.emptyList()));
-    List<MetadataResponse.TopicMetadata> topicMetadata = Collections.singletonList(
-        new MetadataResponse.TopicMetadata(Errors.NONE, TOPIC0, false, partitionMetadata));
-
-    MetadataResponse metadataResponse = KafkaCruiseControlUtils.prepareMetadataResponse(cluster.nodes(),
-                                                                                        cluster.clusterResource().clusterId(),
-                                                                                        MetadataResponse.NO_CONTROLLER_ID,
-                                                                                        topicMetadata);
-    metadata.update(KafkaCruiseControlUtils.REQUEST_VERSION_UPDATE, metadataResponse, false, 1);
     populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, metricSampleAggregator);
     //Populate partition 1 but leave 1 hole at NUM_WINDOWS'th window.
     CruiseControlUnitTestUtils.populateSampleAggregator(NUM_WINDOWS - 2, MIN_SAMPLES_PER_WINDOW,
@@ -217,21 +184,21 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   @Test
   public void testFallbackToAvgAvailable() throws NotEnoughValidWindowsException {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(Collections.singleton(TP));
+    Cluster cluster = getCluster(Collections.singleton(TP));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     // Only give two sample to the aggregator.
     CruiseControlUnitTestUtils.populateSampleAggregator(NUM_WINDOWS - 1, MIN_SAMPLES_PER_WINDOW,
                                                         metricSampleAggregator, PE, 2, WINDOW_MS, KafkaMetricDef.commonMetricDef());
     MetricSampleAggregationResult<String, PartitionEntity> result =
-        metricSampleAggregator.aggregate(metadata.fetch(), NUM_WINDOWS * WINDOW_MS, new OperationProgress());
+        metricSampleAggregator.aggregate(cluster, NUM_WINDOWS * WINDOW_MS, new OperationProgress());
     // Partition "topic-0" is expected to be a valid partition in result with valid sample values for window [3, NUM_WINDOWS].
     assertEquals(NUM_WINDOWS - 2, result.valuesAndExtrapolations().get(PE).windows().size());
 
     populateSampleAggregator(2, MIN_SAMPLES_PER_WINDOW - 2, metricSampleAggregator);
 
-    result = metricSampleAggregator.aggregate(metadata.fetch(), NUM_WINDOWS * WINDOW_MS, new OperationProgress());
+    result = metricSampleAggregator.aggregate(cluster, NUM_WINDOWS * WINDOW_MS, new OperationProgress());
     int numWindows = result.valuesAndExtrapolations().get(PE).metricValues().length();
     assertEquals(NUM_WINDOWS, numWindows);
     int numExtrapolations = 0;
@@ -247,9 +214,9 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
     TopicPartition anotherTopicPartition = new TopicPartition("AnotherTopic", 1);
     PartitionEntity anotherPartitionEntity = new PartitionEntity(anotherTopicPartition);
-    Metadata metadata = getMetadata(Arrays.asList(TP, anotherTopicPartition));
+    Cluster cluster = getCluster(Arrays.asList(TP, anotherTopicPartition));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     // Only give one sample to the aggregator for previous period.
     populateSampleAggregator(NUM_WINDOWS, MIN_SAMPLES_PER_WINDOW, metricSampleAggregator);
@@ -268,7 +235,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
                                                         KafkaMetricDef.commonMetricDef());
 
     MetricSampleAggregationResult<String, PartitionEntity> result =
-        metricSampleAggregator.aggregate(metadata.fetch(), NUM_WINDOWS * WINDOW_MS * 2, new OperationProgress());
+        metricSampleAggregator.aggregate(cluster, NUM_WINDOWS * WINDOW_MS * 2, new OperationProgress());
     int numWindows = result.valuesAndExtrapolations().get(PE).metricValues().length();
     assertEquals(NUM_WINDOWS, numWindows);
     int numExtrapolations = 0;
@@ -282,9 +249,9 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   @Test
   public void testTooManyFlaws() throws NotEnoughValidWindowsException {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(Collections.singleton(TP));
+    Cluster cluster = getCluster(Collections.singleton(TP));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     // Only give two samples to the aggregator.
     CruiseControlUnitTestUtils.populateSampleAggregator(NUM_WINDOWS - 2, MIN_SAMPLES_PER_WINDOW,
@@ -292,7 +259,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
                                                         KafkaMetricDef.commonMetricDef());
 
     MetricSampleAggregationResult<String, PartitionEntity> result =
-        metricSampleAggregator.aggregate(metadata.fetch(), NUM_WINDOWS * WINDOW_MS, new OperationProgress());
+        metricSampleAggregator.aggregate(cluster, NUM_WINDOWS * WINDOW_MS, new OperationProgress());
     // Partition "topic-0" is expected to be a valid partition in result, with valid sample values collected for window [1, NUM_WINDOW - 3].
     assertEquals(NUM_WINDOWS - 3, result.valuesAndExtrapolations().get(PE).windows().size());
   }
@@ -300,16 +267,16 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   @Test
   public void testNotEnoughWindows() {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(Collections.singleton(TP));
+    Cluster cluster = getCluster(Collections.singleton(TP));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, metricSampleAggregator);
 
     try {
       // Only 4 windows have smaller timestamp than the timestamp we passed in.
       ModelCompletenessRequirements requirements = new ModelCompletenessRequirements(NUM_WINDOWS, 0.0, false);
-      metricSampleAggregator.aggregate(metadata.fetch(),
+      metricSampleAggregator.aggregate(cluster,
                                        -1L,
                                        (NUM_WINDOWS - 1) * WINDOW_MS - 1,
                                        requirements,
@@ -323,9 +290,9 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   @Test
   public void testExcludeInvalidMetricSample() throws NotEnoughValidWindowsException {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(Collections.singleton(TP));
+    Cluster cluster = getCluster(Collections.singleton(TP));
     KafkaPartitionMetricSampleAggregator
-        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+        metricSampleAggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
     MetricDef metricDef = KafkaMetricDef.commonMetricDef();
 
     populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, metricSampleAggregator);
@@ -347,7 +314,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
 
     // Check the window value and make sure the metric samples above are excluded.
     Map<PartitionEntity, ValuesAndExtrapolations> valuesAndExtrapolations =
-        metricSampleAggregator.aggregate(metadata.fetch(), NUM_WINDOWS * WINDOW_MS, new OperationProgress())
+        metricSampleAggregator.aggregate(cluster, NUM_WINDOWS * WINDOW_MS, new OperationProgress())
                               .valuesAndExtrapolations();
     ValuesAndExtrapolations partitionValuesAndExtrapolations = valuesAndExtrapolations.get(PE);
     for (Resource resource : Resource.cachedValues()) {
@@ -365,7 +332,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   public void testValidWindows() {
     TestContext ctx = setupScenario1();
     KafkaPartitionMetricSampleAggregator aggregator = ctx.aggregator();
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
     SortedSet<Long> validWindows = aggregator.validWindows(clusterAndGeneration.cluster(), 1.0);
     assertEquals(NUM_WINDOWS, validWindows.size());
     assertValidWindows(validWindows, NUM_WINDOWS, Collections.emptySet());
@@ -375,7 +342,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   public void testValidWindowsWithInvalidPartitions() {
     TestContext ctx = setupScenario2();
     KafkaPartitionMetricSampleAggregator aggregator = ctx.aggregator();
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
 
     SortedSet<Long> validWindows = aggregator.validWindows(clusterAndGeneration.cluster(), 1.0);
     assertEquals("Should have three invalid windows.", NUM_WINDOWS - 3, validWindows.size());
@@ -388,7 +355,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   public void testValidWindowWithDifferentInvalidPartitions() {
     TestContext ctx = setupScenario3();
     KafkaPartitionMetricSampleAggregator aggregator = ctx.aggregator();
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
     SortedSet<Long> validWindows = aggregator.validWindows(clusterAndGeneration.cluster(), 0.75);
     assertEquals("Should have two invalid windows.", NUM_WINDOWS - 2, validWindows.size());
     assertValidWindows(validWindows, NUM_WINDOWS, Arrays.asList(6, 7));
@@ -398,7 +365,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   public void testValidWindowsWithTooManyExtrapolations() {
     TestContext ctx = setupScenario4();
     KafkaPartitionMetricSampleAggregator aggregator = ctx.aggregator();
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
 
     SortedSet<Long> validWindows = aggregator.validWindows(clusterAndGeneration.cluster(), 0.75);
     assertEquals("Should have two invalid windows.", NUM_WINDOWS - 2, validWindows.size());
@@ -409,7 +376,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   public void testMonitoredPercentage() {
     TestContext ctx = setupScenario1();
     KafkaPartitionMetricSampleAggregator aggregator = ctx.aggregator();
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
     assertEquals(1.0, aggregator.monitoredPercentage(clusterAndGeneration.cluster()), 0.01);
 
     ctx = setupScenario2();
@@ -432,7 +399,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   public void testMonitoredPercentagesByWindows() {
     TestContext ctx = setupScenario1();
     KafkaPartitionMetricSampleAggregator aggregator = ctx.aggregator();
-    MetadataClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
+    MetadataAdminClient.ClusterAndGeneration clusterAndGeneration = ctx.clusterAndGeneration(0);
 
     Map<Long, Float> percentages = aggregator.validPartitionRatioByWindows(clusterAndGeneration.cluster());
     assertEquals(NUM_WINDOWS, percentages.size());
@@ -493,13 +460,13 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     TopicPartition t1p1 = new TopicPartition("TOPIC1", 1);
     List<TopicPartition> allPartitions = Arrays.asList(TP, t0p1, t1p0, t1p1);
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(allPartitions);
-    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+    Cluster cluster = getCluster(allPartitions);
+    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     for (TopicPartition tp : allPartitions) {
       populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, aggregator, tp);
     }
-    return new TestContext(metadata, aggregator);
+    return new TestContext(cluster, aggregator);
   }
 
   /**
@@ -514,8 +481,8 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     TopicPartition t1p1 = new TopicPartition("TOPIC1", 1);
     List<TopicPartition> allPartitions = Arrays.asList(TP, t0p1, t1p0, t1p1);
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(allPartitions);
-    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+    Cluster cluster = getCluster(allPartitions);
+    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     for (TopicPartition tp : Arrays.asList(TP, t0p1, t1p0)) {
       populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, aggregator, tp);
@@ -527,7 +494,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
                                                         new PartitionEntity(t1p1),
                                                         7, WINDOW_MS,
                                                         KafkaMetricDef.commonMetricDef());
-    return new TestContext(metadata, aggregator);
+    return new TestContext(cluster, aggregator);
   }
 
   /**
@@ -545,8 +512,8 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     TopicPartition t2p1 = new TopicPartition("TOPIC2", 1);
     List<TopicPartition> allPartitions = Arrays.asList(TP, t0p1, t1p0, t1p1, t2p0, t2p1);
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    Metadata metadata = getMetadata(allPartitions);
-    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+    Cluster cluster = getCluster(allPartitions);
+    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     for (TopicPartition tp : Arrays.asList(TP, t1p0, t2p0, t2p1)) {
       populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, aggregator, tp);
@@ -563,7 +530,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
                                                         aggregator, new PartitionEntity(t1p1),
                                                         7, WINDOW_MS,
                                                         KafkaMetricDef.commonMetricDef());
-    return new TestContext(metadata, aggregator);
+    return new TestContext(cluster, aggregator);
   }
 
   /**
@@ -583,8 +550,8 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     Properties props = getLoadMonitorProperties();
     props.setProperty(MAX_ALLOWED_EXTRAPOLATIONS_PER_PARTITION_CONFIG, "0");
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(props);
-    Metadata metadata = getMetadata(allPartitions);
-    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, metadata);
+    Cluster cluster = getCluster(allPartitions);
+    KafkaPartitionMetricSampleAggregator aggregator = new KafkaPartitionMetricSampleAggregator(config, mockMetadataAdminClient(cluster));
 
     for (TopicPartition tp : Arrays.asList(TP, t1p0, t2p0, t2p1)) {
       populateSampleAggregator(NUM_WINDOWS + 1, MIN_SAMPLES_PER_WINDOW, aggregator, tp);
@@ -596,7 +563,7 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     CruiseControlUnitTestUtils.populateSampleAggregator(NUM_WINDOWS - 6, MIN_SAMPLES_PER_WINDOW,
                                                         aggregator, new PartitionEntity(t1p1), 7, WINDOW_MS, KafkaMetricDef
                                                             .commonMetricDef());
-    return new TestContext(metadata, aggregator);
+    return new TestContext(cluster, aggregator);
   }
 
   private void assertValidWindows(SortedSet<Long> actualValidWindows, int firstValidWindowIndex, Collection<Integer> invalidWindowIndices) {
@@ -610,8 +577,8 @@ public class KafkaPartitionMetricSampleAggregatorTest {
     }
   }
 
-  private MetadataClient.ClusterAndGeneration clusterAndGeneration(Cluster cluster) {
-    return new MetadataClient.ClusterAndGeneration(cluster, 0);
+  private MetadataAdminClient.ClusterAndGeneration clusterAndGeneration(Cluster cluster) {
+    return new MetadataAdminClient.ClusterAndGeneration(cluster, 0);
   }
 
   private void populateSampleAggregator(int numWindows,
@@ -639,16 +606,16 @@ public class KafkaPartitionMetricSampleAggregatorTest {
   }
 
   private static class TestContext {
-    private final Metadata _metadata;
+    private final Cluster _cluster;
     private final KafkaPartitionMetricSampleAggregator _aggregator;
 
-    TestContext(Metadata metadata, KafkaPartitionMetricSampleAggregator aggregator) {
-      _metadata = metadata;
+    TestContext(Cluster cluster, KafkaPartitionMetricSampleAggregator aggregator) {
+      _cluster = cluster;
       _aggregator = aggregator;
     }
 
-    private MetadataClient.ClusterAndGeneration clusterAndGeneration(int generation) {
-      return new MetadataClient.ClusterAndGeneration(_metadata.fetch(), generation);
+    private MetadataAdminClient.ClusterAndGeneration clusterAndGeneration(int generation) {
+      return new MetadataAdminClient.ClusterAndGeneration(_cluster, generation);
     }
 
     private KafkaPartitionMetricSampleAggregator aggregator() {
