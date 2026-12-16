@@ -202,7 +202,8 @@ public class Executor {
     _executionTaskManager = new ExecutionTaskManager(_adminClient, dropwizardMetricRegistry, time, config);
     // Register gauge sensors.
     registerGaugeSensors(dropwizardMetricRegistry);
-    _metadataClient = metadataClient != null ? metadataClient : new MetadataAdminClient(_adminClient, 0);
+    _metadataClient = metadataClient != null ? metadataClient
+      : new MetadataAdminClient(_adminClient, KafkaCruiseControlUtils.createMetadataConsumer(config), 0);
     _defaultExecutionProgressCheckIntervalMs = config.getLong(ExecutorConfig.EXECUTION_PROGRESS_CHECK_INTERVAL_MS_CONFIG);
     _executionProgressCheckIntervalMs = _defaultExecutionProgressCheckIntervalMs;
     _leaderMovementTimeoutMs = config.getLong(ExecutorConfig.LEADER_MOVEMENT_TIMEOUT_MS_CONFIG);
@@ -1208,6 +1209,7 @@ public class Executor {
       LOG.warn("Interrupted while waiting for anomaly detector to shutdown.");
     }
     KafkaCruiseControlUtils.closeAdminClientWithTimeout(_adminClient);
+    _metadataClient.close();
     _executionHistoryScannerExecutor.shutdownNow();
     _concurrencyAdjusterExecutor.shutdownNow();
     _topicMinIsrCache.shutdown();

@@ -50,6 +50,7 @@ import org.apache.kafka.common.message.MetadataResponseData;
 import org.apache.kafka.common.requests.AbstractResponse;
 import org.apache.kafka.common.requests.MetadataResponse;
 import org.apache.kafka.common.security.auth.SecurityProtocol;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.Deserializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -508,6 +509,21 @@ public final class KafkaCruiseControlUtils {
    */
   public static Admin createAdminClient(Map<String, Object> adminClientConfigs) {
     return Admin.create(adminClientConfigs);
+  }
+
+  /**
+   * Create a Consumer used solely for metadata fetches (partition info including offline replicas).
+   *
+   * @param config The Cruise Control configuration.
+   * @return A new Consumer instance configured for metadata fetches.
+   */
+  public static Consumer<byte[], byte[]> createMetadataConsumer(KafkaCruiseControlConfig config) {
+    Properties props = new Properties();
+    props.putAll(config.mergedConfigValues());
+    props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+    props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+    props.put(ConsumerConfig.CLIENT_ID_CONFIG, "cruise-control-metadata");
+    return new KafkaConsumer<>(props);
   }
 
   /**

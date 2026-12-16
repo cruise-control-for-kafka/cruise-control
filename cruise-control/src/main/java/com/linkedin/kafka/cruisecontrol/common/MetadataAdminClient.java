@@ -14,36 +14,32 @@
 
 package com.linkedin.kafka.cruisecontrol.common;
 
+import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 import com.linkedin.kafka.cruisecontrol.monitor.MonitorUtils;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.DescribeClusterResult;
-import org.apache.kafka.clients.admin.ListTopicsOptions;
-import org.apache.kafka.clients.admin.TopicDescription;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.common.Cluster;
 import org.apache.kafka.common.Node;
 import org.apache.kafka.common.PartitionInfo;
-import org.apache.kafka.common.TopicPartitionInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Client for fetching Kafka cluster metadata using Kafka Admin APIs.
- *
- * This replaces the use of MetadataClient which relies on internal Kafka APIs.
+ * Client for fetching Kafka cluster metadata using the Admin API for cluster
+ * information and a Consumer for partition metadata including offline replicas.
  */
-public class MetadataAdminClient {
+public class MetadataAdminClient implements Closeable {
   private static final Logger LOG = LoggerFactory.getLogger(MetadataAdminClient.class);
 
   private final Admin _adminClient;
+  private final Consumer<?, ?> _metadataConsumer;
   private final long _metadataTTL;
   private volatile Cluster _cachedCluster;
   private final AtomicInteger _metadataGeneration;
@@ -53,10 +49,12 @@ public class MetadataAdminClient {
    * Creates a new MetadataAdminClient.
    *
    * @param adminClient The Admin client to use for fetching cluster metadata.
+   * @param metadataConsumer The Consumer client to use for fetching partition metadata including offline replicas.
    * @param metadataTTL Maximum age of cached metadata in milliseconds before a refresh is triggered.
    */
-  public MetadataAdminClient(Admin adminClient, long metadataTTL) {
+  public MetadataAdminClient(Admin adminClient, Consumer<?, ?> metadataConsumer, long metadataTTL) {
     _adminClient = adminClient;
+    _metadataConsumer = metadataConsumer;
     _metadataTTL = metadataTTL;
     _metadataGeneration = new AtomicInteger(0);
     _lastRefreshMs = -1;
@@ -77,34 +75,13 @@ public class MetadataAdminClient {
     }
 
     try {
-      Set<String> topicNames = _adminClient.listTopics(new ListTopicsOptions().listInternal(true)).names().get();
-
-      Map<String, TopicDescription> topicDescriptions = _adminClient.describeTopics(topicNames).allTopicNames().get();
-
       DescribeClusterResult describeResult = _adminClient.describeCluster();
       Collection<Node> nodes = describeResult.nodes().get();
       String clusterId = describeResult.clusterId().get();
-
       List<PartitionInfo> partitionInfos = new ArrayList<>();
 
-      for (TopicDescription desc : topicDescriptions.values()) {
-        for (TopicPartitionInfo partInfo : desc.partitions()) {
-
-          Node leader = partInfo.leader();
-          List<Node> replicaList = partInfo.replicas();
-
-          Node[] replicas = replicaList.toArray(Node[]::new);
-          Node[] isr = partInfo.isr().toArray(Node[]::new);
-
-          // TopicPartitionInfo doesn't expose offline replicas so we derive them from the ISR.
-          // This catches both dead brokers and disk failures on live brokers.
-          Set<Integer> isrIds = partInfo.isr().stream().map(Node::id).collect(Collectors.toSet());
-          Node[] offlineReplicas = replicaList.stream()
-              .filter(r -> !isrIds.contains(r.id()))
-              .toArray(Node[]::new);
-
-          partitionInfos.add(new PartitionInfo(desc.name(), partInfo.partition(), leader, replicas, isr, offlineReplicas));
-        }
+      for (List<PartitionInfo> infos : _metadataConsumer.listTopics().values()) {
+        partitionInfos.addAll(infos);
       }
 
       Cluster newCluster = new Cluster(clusterId, nodes, partitionInfos, Collections.emptySet(), Collections.emptySet());
@@ -134,6 +111,11 @@ public class MetadataAdminClient {
    */
   public synchronized ClusterAndGeneration clusterAndGeneration() {
     return new ClusterAndGeneration(cluster(), _metadataGeneration.get());
+  }
+
+  @Override
+  public void close() {
+    _metadataConsumer.close();
   }
 
   public static class ClusterAndGeneration {

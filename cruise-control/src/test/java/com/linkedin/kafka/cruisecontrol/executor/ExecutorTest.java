@@ -30,6 +30,7 @@ import com.linkedin.kafka.cruisecontrol.exception.OngoingExecutionException;
 import com.linkedin.kafka.cruisecontrol.metricsreporter.utils.CCKafkaClientsIntegrationTestHarness;
 import com.linkedin.kafka.cruisecontrol.model.ReplicaPlacementInfo;
 import com.linkedin.kafka.cruisecontrol.monitor.LoadMonitor;
+import com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils;
 import com.linkedin.kafka.cruisecontrol.monitor.sampling.NoopSampler;
 import com.linkedin.kafka.cruisecontrol.monitor.task.LoadMonitorTaskRunner;
 import com.linkedin.kafka.cruisecontrol.servlet.UserTaskManager;
@@ -849,7 +850,9 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
     }
     MetricRegistry metricRegistry = new MetricRegistry();
     Executor executor = new Executor(configs, Time.SYSTEM, metricRegistry, _cluster.adminClient(),
-      new MetadataAdminClient(_cluster.adminClient(), 0), mockExecutorNotifier, mockAnomalyDetectorManager);
+      new MetadataAdminClient(_cluster.adminClient(),
+        MonitorUnitTestUtils.createTestMetadataConsumer(bootstrapServers()), 0),
+      mockExecutorNotifier, mockAnomalyDetectorManager);
     executor.setUserTaskManager(mockUserTaskManager);
     Map<TopicPartition, Integer> replicationFactors = new HashMap<>();
     for (ExecutionProposal proposal : proposalsToCheck) {

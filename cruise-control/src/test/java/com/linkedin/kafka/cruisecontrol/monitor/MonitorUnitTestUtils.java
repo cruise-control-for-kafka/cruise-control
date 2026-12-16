@@ -25,7 +25,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.kafka.clients.CommonClientConfigs;
+import java.util.Properties;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.Cluster;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.Node;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
@@ -75,6 +80,32 @@ public final class MonitorUnitTestUtils {
       partitionInfo.add(new PartitionInfo(tp.topic(), tp.partition(), NODE_0, NODES, NODES));
     }
     return new Cluster("cluster_id", allNodes, partitionInfo, Collections.emptySet(), Collections.emptySet());
+  }
+
+  /**
+   * Creates a mock {@link Consumer} for metadata fetches that returns an empty topic map.
+   *
+   * @return A replayed EasyMock of {@link Consumer}.
+   */
+  public static Consumer<?, ?> mockMetadataConsumer() {
+    Consumer<?, ?> mock = EasyMock.mock(Consumer.class);
+    EasyMock.expect(mock.listTopics()).andReturn(Collections.emptyMap()).anyTimes();
+    EasyMock.replay(mock);
+    return mock;
+  }
+
+  /**
+   * Creates a real {@link Consumer} connected to an embedded cluster for metadata fetches in integration tests.
+   *
+   * @param bootstrapServers The bootstrap servers of the embedded cluster.
+   * @return A new Consumer instance configured for metadata fetches.
+   */
+  public static Consumer<byte[], byte[]> createTestMetadataConsumer(String bootstrapServers) {
+    Properties props = new Properties();
+    props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+    props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+    props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+    return new KafkaConsumer<>(props);
   }
 
   /**

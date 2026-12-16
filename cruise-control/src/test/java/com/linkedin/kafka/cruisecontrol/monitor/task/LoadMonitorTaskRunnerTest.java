@@ -27,6 +27,7 @@ import com.linkedin.kafka.cruisecontrol.config.constants.MonitorConfig;
 import com.linkedin.kafka.cruisecontrol.exception.SamplingException;
 import com.linkedin.kafka.cruisecontrol.metricsreporter.utils.CCKafkaIntegrationTestHarness;
 import com.linkedin.kafka.cruisecontrol.metricsreporter.utils.KafkaServerConfigs;
+import com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils;
 import com.linkedin.kafka.cruisecontrol.monitor.metricdefinition.KafkaMetricDef;
 import com.linkedin.kafka.cruisecontrol.monitor.sampling.MetricFetcherManager;
 import com.linkedin.kafka.cruisecontrol.monitor.sampling.MetricSampler;
@@ -105,7 +106,8 @@ public class LoadMonitorTaskRunnerTest extends CCKafkaIntegrationTestHarness {
   @Test
   public void testSimpleFetch() throws InterruptedException {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    MetadataAdminClient metadataClient = new MetadataAdminClient(_cluster.adminClient(), 0);
+    MetadataAdminClient metadataClient = new MetadataAdminClient(
+        _cluster.adminClient(), MonitorUnitTestUtils.createTestMetadataConsumer(bootstrapServers()), 0);
     assertNotNull(metadataClient.cluster().clusterResource().clusterId());
     MockPartitionMetricSampleAggregator mockPartitionMetricSampleAggregator =
         new MockPartitionMetricSampleAggregator(config, metadataClient);
@@ -148,7 +150,8 @@ public class LoadMonitorTaskRunnerTest extends CCKafkaIntegrationTestHarness {
   @Test
   public void testSamplingError() {
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(getLoadMonitorProperties());
-    MetadataAdminClient metadataClient = new MetadataAdminClient(_cluster.adminClient(), 0);
+    MetadataAdminClient metadataClient = new MetadataAdminClient(
+        _cluster.adminClient(), MonitorUnitTestUtils.createTestMetadataConsumer(bootstrapServers()), 0);
     assertNotNull(metadataClient.cluster().clusterResource().clusterId());
     MockPartitionMetricSampleAggregator mockMetricSampleAggregator =
         new MockPartitionMetricSampleAggregator(config, metadataClient);

@@ -147,7 +147,7 @@ public class LoadMonitor {
     _adminClient = adminClient != null ? adminClient
       : KafkaCruiseControlUtils.createAdminClient(KafkaCruiseControlUtils.parseAdminClientConfigs(config));
     _metadataClient = metadataClient != null ? metadataClient
-      : new MetadataAdminClient(_adminClient, METADATA_TTL);
+      : new MetadataAdminClient(_adminClient, KafkaCruiseControlUtils.createMetadataConsumer(config), METADATA_TTL);
     _time = time;
     _brokerCapacityConfigResolver = config.getConfiguredInstance(MonitorConfig.BROKER_CAPACITY_CONFIG_RESOLVER_CLASS_CONFIG,
                                                                  BrokerCapacityConfigResolver.class);
@@ -226,6 +226,7 @@ public class LoadMonitor {
     }
     _loadMonitorTaskRunner.shutdown();
     KafkaCruiseControlUtils.closeAdminClientWithTimeout(_adminClient);
+    _metadataClient.close();
     LOG.info("Load Monitor shutdown completed.");
   }
 
