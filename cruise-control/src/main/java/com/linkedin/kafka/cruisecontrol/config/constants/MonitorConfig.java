@@ -39,13 +39,6 @@ public final class MonitorConfig {
   public static final String SECURITY_PROTOCOL_DOC = CommonClientConfigs.SECURITY_PROTOCOL_DOC;
 
   /**
-   * <code>metadata.max.age.ms</code>
-   */
-  public static final String METADATA_MAX_AGE_MS_CONFIG = CommonClientConfigs.METADATA_MAX_AGE_CONFIG;
-  public static final long DEFAULT_METADATA_MAX_AGE_MS = TimeUnit.SECONDS.toMillis(55);
-  public static final String METADATA_MAX_AGE_MS_DOC = CommonClientConfigs.METADATA_MAX_AGE_DOC;
-
-  /**
    * <code>client.id</code>
    */
   public static final String CLIENT_ID_CONFIG = CommonClientConfigs.CLIENT_ID_CONFIG;
@@ -384,12 +377,6 @@ public final class MonitorConfig {
                             DEFAULT_SECURITY_PROTOCOL,
                             ConfigDef.Importance.MEDIUM,
                             SECURITY_PROTOCOL_DOC)
-                    .define(METADATA_MAX_AGE_MS_CONFIG,
-                            ConfigDef.Type.LONG,
-                            DEFAULT_METADATA_MAX_AGE_MS,
-                            atLeast(0),
-                            ConfigDef.Importance.LOW,
-                            METADATA_MAX_AGE_MS_DOC)
                     .define(CLIENT_ID_CONFIG,
                             ConfigDef.Type.STRING,
                             DEFAULT_CLIENT_ID,

@@ -180,8 +180,6 @@ public final class KafkaCruiseControlIntegrationTestUtils {
     
     configs.put(MonitorConfig.METRIC_SAMPLER_CLASS_CONFIG, CruiseControlMetricsReporterSampler.class.getName());
     configs.put(MonitorConfig.METRIC_SAMPLING_INTERVAL_MS_CONFIG, "15000");
-    configs.put(MonitorConfig.METADATA_MAX_AGE_MS_CONFIG, "10000");
-    
     configs.put(MonitorConfig.BROKER_METRICS_WINDOW_MS_CONFIG, "30000");
     configs.put(MonitorConfig.NUM_BROKER_METRICS_WINDOWS_CONFIG, "20");
     configs.put(MonitorConfig.PARTITION_METRICS_WINDOW_MS_CONFIG, "30000");
