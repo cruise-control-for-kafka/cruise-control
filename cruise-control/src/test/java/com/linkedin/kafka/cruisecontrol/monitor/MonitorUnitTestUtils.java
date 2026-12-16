@@ -117,6 +117,7 @@ public final class MonitorUnitTestUtils {
   public static MetadataAdminClient mockMetadataAdminClient(Cluster cluster) {
     MetadataAdminClient mock = EasyMock.mock(MetadataAdminClient.class);
     EasyMock.expect(mock.cluster()).andReturn(cluster).anyTimes();
+    EasyMock.expect(mock.cachedCluster()).andReturn(cluster).anyTimes();
     EasyMock.expect(mock.clusterAndGeneration())
             .andReturn(new MetadataAdminClient.ClusterAndGeneration(cluster, 0))
             .anyTimes();

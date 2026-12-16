@@ -117,7 +117,7 @@ public class MetadataAdminClientTest {
     EasyMock.verify(_mockAdmin, _mockConsumer, describeClusterResult1, describeClusterResult2, failingFuture);
   }
 
-  private void clusterThrowsOnExceptionWithNoCache(Exception exception, boolean expectInterrupted) throws Exception {
+  private void clusterFallsBackToEmptyCacheOnException(Exception exception, boolean expectInterrupted) throws Exception {
     KafkaFuture<Collection<Node>> failingFuture = EasyMock.mock(KafkaFuture.class);
     EasyMock.expect(failingFuture.get()).andThrow(exception);
 
@@ -128,9 +128,8 @@ public class MetadataAdminClientTest {
 
     EasyMock.replay(_mockAdmin, _mockConsumer, describeClusterResult, failingFuture);
 
-    RuntimeException ex = assertThrows(RuntimeException.class, () -> new MetadataAdminClient(_mockAdmin, _mockConsumer, 0));
-    assertTrue(ex.getMessage().contains("no cached metadata available"));
-    assertEquals(exception.getClass(), ex.getCause().getClass());
+    MetadataAdminClient client = new MetadataAdminClient(_mockAdmin, _mockConsumer, 0);
+    assertTrue(client.cachedCluster().nodes().isEmpty());
 
     if (expectInterrupted) {
       assertTrue(Thread.currentThread().isInterrupted());
@@ -167,14 +166,14 @@ public class MetadataAdminClientTest {
   }
 
   @Test
-  public void testClusterThrowsOnExecutionExceptionWithNoCache() throws Exception {
-    clusterThrowsOnExceptionWithNoCache(
+  public void testClusterFallsBackToEmptyCacheOnExecutionException() throws Exception {
+    clusterFallsBackToEmptyCacheOnException(
       new ExecutionException(new RuntimeException("connection failed")), false);
   }
 
   @Test
-  public void testClusterThrowsOnInterruptedExceptionWithNoCache() throws Exception {
-    clusterThrowsOnExceptionWithNoCache(new InterruptedException("interrupted"), true);
+  public void testClusterFallsBackToEmptyCacheOnInterruptedException() throws Exception {
+    clusterFallsBackToEmptyCacheOnException(new InterruptedException("interrupted"), true);
   }
 
   @Test

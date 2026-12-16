@@ -183,9 +183,9 @@ public class MetricFetcherManager {
                                     MetricSampler.SamplingMode samplingMode) {
     LOG.info("Kicking off metric sampling for time range [{}, {}], duration {} ms with timeout {} ms.",
              startMs, endMs, endMs - startMs, timeoutMs);
-    Set<TopicPartition> partitionAssignment = _partitionAssignor.assignPartitions(_metadataClient.cluster());
+    Set<TopicPartition> partitionAssignment = _partitionAssignor.assignPartitions(_metadataClient.cachedCluster());
     MetricFetcher samplingFetcher = new SamplingFetcher(_metricSampler,
-                                                        _metadataClient.cluster(),
+                                                        _metadataClient.cachedCluster(),
                                                         _partitionMetricSampleAggregator,
                                                         _brokerMetricSampleAggregator,
                                                         sampleStore,
@@ -213,9 +213,9 @@ public class MetricFetcherManager {
   public boolean fetchBrokerMetricSamples(long startMs, long endMs, long timeoutMs, SampleStore sampleStore) {
     LOG.info("Kicking off broker metric sampling for time range [{}, {}], duration {} ms with timeout {} ms.",
              startMs, endMs, endMs - startMs, timeoutMs);
-    Set<TopicPartition> partitionAssignment = _partitionAssignor.assignPartitions(_metadataClient.cluster());
+    Set<TopicPartition> partitionAssignment = _partitionAssignor.assignPartitions(_metadataClient.cachedCluster());
     MetricFetcher trainingFetcher = new TrainingFetcher(_metricSampler,
-                                                        _metadataClient.cluster(),
+                                                        _metadataClient.cachedCluster(),
                                                         sampleStore,
                                                         partitionAssignment,
                                                         startMs,

@@ -278,7 +278,7 @@ public class KafkaPartitionMetricSampleAggregator extends MetricSampleAggregator
   private boolean isValidSample(PartitionMetricSample sample, boolean leaderValidation) {
     boolean validLeader = true;
     if (leaderValidation) {
-      Node leader = _metadataClient.cluster().leaderFor(sample.entity().tp());
+      Node leader = _metadataClient.cachedCluster().leaderFor(sample.entity().tp());
       validLeader = leader != null && sample.brokerId() == leader.id();
       if (!validLeader) {
         LOG.warn("The metric sample is discarded due to invalid leader. Current leader {}, Sample: {}", leader, sample);

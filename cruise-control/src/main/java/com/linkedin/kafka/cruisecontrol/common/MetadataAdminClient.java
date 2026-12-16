@@ -58,7 +58,9 @@ public class MetadataAdminClient implements Closeable {
     _metadataTTL = metadataTTL;
     _metadataGeneration = new AtomicInteger(0);
     _lastRefreshMs = -1;
-    // Ensure that the initial cluster metadata is valid.
+
+    _cachedCluster = Cluster.empty();
+    // Attempt to fetch initial cluster metadata
     cluster();
   }
 
@@ -70,7 +72,7 @@ public class MetadataAdminClient implements Closeable {
    */
   public synchronized Cluster cluster() {
     long now = System.currentTimeMillis();
-    if (_cachedCluster != null && (now - _lastRefreshMs) < _metadataTTL) {
+    if ((now - _lastRefreshMs) < _metadataTTL) {
       return _cachedCluster;
     }
 
@@ -85,7 +87,7 @@ public class MetadataAdminClient implements Closeable {
       }
 
       Cluster newCluster = new Cluster(clusterId, nodes, partitionInfos, Collections.emptySet(), Collections.emptySet());
-      if (_cachedCluster != null && MonitorUtils.metadataChanged(_cachedCluster, newCluster)) {
+      if (MonitorUtils.metadataChanged(_cachedCluster, newCluster)) {
         _metadataGeneration.incrementAndGet();
       }
       _cachedCluster = newCluster;
@@ -93,16 +95,19 @@ public class MetadataAdminClient implements Closeable {
       return _cachedCluster;
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        if (_cachedCluster == null) {
-          throw new RuntimeException("Failed to refresh cluster metadata and no cached metadata available", e);
-        }
         LOG.warn("Interrupted while fetching cluster metadata, using cached cluster metadata", e);
     } catch (ExecutionException e) {
-        if (_cachedCluster == null) {
-          throw new RuntimeException("Failed to refresh cluster metadata and no cached metadata available", e);
-        }
         LOG.warn("ExecutionException while fetching cluster metadata, using cached cluster metadata", e);
     }
+    return _cachedCluster;
+  }
+
+  /**
+   * Returns the cached cluster metadata without refreshing.
+   *
+   * @return the most recently fetched {@link Cluster}, never null after construction.
+   */
+  public Cluster cachedCluster() {
     return _cachedCluster;
   }
 
