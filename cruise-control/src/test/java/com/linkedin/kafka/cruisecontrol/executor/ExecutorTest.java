@@ -30,6 +30,7 @@ import com.linkedin.kafka.cruisecontrol.exception.OngoingExecutionException;
 import com.linkedin.kafka.cruisecontrol.metricsreporter.utils.CCKafkaClientsIntegrationTestHarness;
 import com.linkedin.kafka.cruisecontrol.model.ReplicaPlacementInfo;
 import com.linkedin.kafka.cruisecontrol.monitor.LoadMonitor;
+import com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils;
 import com.linkedin.kafka.cruisecontrol.monitor.sampling.NoopSampler;
 import com.linkedin.kafka.cruisecontrol.monitor.task.LoadMonitorTaskRunner;
 import com.linkedin.kafka.cruisecontrol.servlet.UserTaskManager;
@@ -787,7 +788,7 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
             .andReturn(LoadMonitorTaskRunner.LoadMonitorTaskRunnerState.RUNNING)
             .anyTimes();
     EasyMock.expect(mockLoadMonitor.samplingMode()).andReturn(ALL).anyTimes();
-    EasyMock.expect(mockLoadMonitor.deadBrokersWithReplicas(anyLong())).andReturn(new HashSet<>()).anyTimes();
+    EasyMock.expect(mockLoadMonitor.deadBrokersWithReplicas()).andReturn(new HashSet<>()).anyTimes();
     mockLoadMonitor.pauseMetricSampling(isA(String.class), EasyMock.anyBoolean());
     expectLastCall().anyTimes();
     mockLoadMonitor.setSamplingMode(ONGOING_EXECUTION);
@@ -796,7 +797,7 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
     expectLastCall().anyTimes();
     mockLoadMonitor.setSamplingMode(ALL);
     expectLastCall().anyTimes();
-    EasyMock.expect(mockLoadMonitor.brokersWithReplicas(anyLong())).andReturn(Set.of(BROKER_ID_0, BROKER_ID_1)).anyTimes();
+    EasyMock.expect(mockLoadMonitor.brokersWithReplicas()).andReturn(Set.of(BROKER_ID_0, BROKER_ID_1)).anyTimes();
     return mockLoadMonitor;
   }
 
@@ -849,7 +850,9 @@ public class ExecutorTest extends CCKafkaClientsIntegrationTestHarness {
     }
     MetricRegistry metricRegistry = new MetricRegistry();
     Executor executor = new Executor(configs, Time.SYSTEM, metricRegistry, _cluster.adminClient(),
-      new MetadataAdminClient(_cluster.adminClient()), mockExecutorNotifier, mockAnomalyDetectorManager);
+      new MetadataAdminClient(_cluster.adminClient(),
+        MonitorUnitTestUtils.createTestMetadataConsumer(bootstrapServers()), 0),
+      mockExecutorNotifier, mockAnomalyDetectorManager);
     executor.setUserTaskManager(mockUserTaskManager);
     Map<TopicPartition, Integer> replicationFactors = new HashMap<>();
     for (ExecutionProposal proposal : proposalsToCheck) {

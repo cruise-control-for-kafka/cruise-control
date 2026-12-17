@@ -26,7 +26,6 @@ import java.util.Set;
 
 import static com.linkedin.kafka.cruisecontrol.detector.AnomalyDetectorUtils.ANOMALY_DETECTION_TIME_MS_OBJECT_CONFIG;
 import static com.linkedin.kafka.cruisecontrol.detector.AnomalyDetectorUtils.KAFKA_CRUISE_CONTROL_OBJECT_CONFIG;
-import static com.linkedin.kafka.cruisecontrol.detector.AnomalyDetectorUtils.MAX_METADATA_WAIT_MS;
 
 /**
  * This class detects broker failures.
@@ -136,7 +135,7 @@ public abstract class AbstractBrokerFailureDetector extends AbstractAnomalyDetec
   private boolean updateFailedBrokers(Set<Integer> aliveBrokers) {
     // We get the complete broker list from metadata. i.e. any broker that still has a partition assigned to it is
     // included in the broker list. If we cannot update metadata in MAX_METADATA_WAIT_MS, skip
-    Set<Integer> currentFailedBrokers = _kafkaCruiseControl.loadMonitor().brokersWithReplicas(MAX_METADATA_WAIT_MS);
+    Set<Integer> currentFailedBrokers = _kafkaCruiseControl.loadMonitor().brokersWithReplicas();
     currentFailedBrokers.removeAll(aliveBrokers);
     LOG.debug("Brokers (alive: {}, failed: {}).", aliveBrokers, currentFailedBrokers);
     // Remove broker that is no longer failed.

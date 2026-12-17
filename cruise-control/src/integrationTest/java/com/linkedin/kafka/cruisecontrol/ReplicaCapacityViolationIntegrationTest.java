@@ -77,7 +77,6 @@ public class ReplicaCapacityViolationIntegrationTest extends CruiseControlIntegr
     configs.put(TopicReplicationFactorAnomalyFinder.SELF_HEALING_TARGET_TOPIC_REPLICATION_FACTOR_CONFIG, "2");
 
     configs.put(CruiseControlMetricsReporterConfig.CRUISE_CONTROL_METRICS_REPORTER_INTERVAL_MS_CONFIG, "15000");
-    configs.put(MonitorConfig.METADATA_MAX_AGE_MS_CONFIG, "15000");
     configs.put(MonitorConfig.METRIC_SAMPLING_INTERVAL_MS_CONFIG, "20000");
     configs.put(AnomalyDetectorConfig.ANOMALY_DETECTION_INTERVAL_MS_CONFIG, "20000");
 

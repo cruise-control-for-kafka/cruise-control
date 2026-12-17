@@ -4,7 +4,6 @@
 
 package com.linkedin.kafka.cruisecontrol.config.constants;
 
-import com.linkedin.kafka.cruisecontrol.common.KafkaNetworkClientProvider;
 import com.linkedin.kafka.cruisecontrol.config.BrokerCapacityConfigFileResolver;
 import com.linkedin.kafka.cruisecontrol.config.KafkaAdminTopicConfigProvider;
 import com.linkedin.kafka.cruisecontrol.monitor.sampling.CruiseControlMetricsReporterSampler;
@@ -37,13 +36,6 @@ public final class MonitorConfig {
   public static final String SECURITY_PROTOCOL_CONFIG = CommonClientConfigs.SECURITY_PROTOCOL_CONFIG;
   public static final String DEFAULT_SECURITY_PROTOCOL = CommonClientConfigs.DEFAULT_SECURITY_PROTOCOL;
   public static final String SECURITY_PROTOCOL_DOC = CommonClientConfigs.SECURITY_PROTOCOL_DOC;
-
-  /**
-   * <code>metadata.max.age.ms</code>
-   */
-  public static final String METADATA_MAX_AGE_MS_CONFIG = CommonClientConfigs.METADATA_MAX_AGE_CONFIG;
-  public static final long DEFAULT_METADATA_MAX_AGE_MS = TimeUnit.SECONDS.toMillis(55);
-  public static final String METADATA_MAX_AGE_MS_DOC = CommonClientConfigs.METADATA_MAX_AGE_DOC;
 
   /**
    * <code>client.id</code>
@@ -116,15 +108,6 @@ public final class MonitorConfig {
   public static final int DEFAULT_NUM_PARTITION_METRICS_WINDOWS = 5;
   public static final String NUM_PARTITION_METRICS_WINDOWS_DOC = "The total number of windows to keep for partition "
       + "metric samples";
-
-  /**
-   * <code>network.client.provider.class</code>
-   */
-  public static final String NETWORK_CLIENT_PROVIDER_CLASS_CONFIG = "network.client.provider.class";
-  // We have to define this to support the use of network clients with different Kafka client versions.
-  public static final String DEFAULT_NETWORK_CLIENT_PROVIDER_CLASS = KafkaNetworkClientProvider.class.getName();
-  public static final String NETWORK_CLIENT_PROVIDER_CLASS_DOC = "The network client provider class to generate a "
-      + "network client with given properties.";
 
   /**
    * <code>skip.loading.samples</code>
@@ -384,12 +367,6 @@ public final class MonitorConfig {
                             DEFAULT_SECURITY_PROTOCOL,
                             ConfigDef.Importance.MEDIUM,
                             SECURITY_PROTOCOL_DOC)
-                    .define(METADATA_MAX_AGE_MS_CONFIG,
-                            ConfigDef.Type.LONG,
-                            DEFAULT_METADATA_MAX_AGE_MS,
-                            atLeast(0),
-                            ConfigDef.Importance.LOW,
-                            METADATA_MAX_AGE_MS_DOC)
                     .define(CLIENT_ID_CONFIG,
                             ConfigDef.Type.STRING,
                             DEFAULT_CLIENT_ID,
@@ -436,11 +413,6 @@ public final class MonitorConfig {
                             atLeast(1),
                             ConfigDef.Importance.HIGH,
                             NUM_PARTITION_METRICS_WINDOWS_DOC)
-                    .define(NETWORK_CLIENT_PROVIDER_CLASS_CONFIG,
-                            ConfigDef.Type.CLASS,
-                            DEFAULT_NETWORK_CLIENT_PROVIDER_CLASS,
-                            ConfigDef.Importance.LOW,
-                            NETWORK_CLIENT_PROVIDER_CLASS_DOC)
                     .define(SKIP_LOADING_SAMPLES_CONFIG,
                             ConfigDef.Type.BOOLEAN,
                             DEFAULT_SKIP_LOADING_SAMPLES,
