@@ -28,7 +28,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.annotation.Nullable;
-import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AlterPartitionReassignmentsResult;
 import org.apache.kafka.clients.admin.DescribeReplicaLogDirsResult;
@@ -53,9 +52,6 @@ import static com.linkedin.kafka.cruisecontrol.metricsreporter.metric.RawMetricT
 public final class ExecutionUtils {
   private static final Logger LOG = LoggerFactory.getLogger(ExecutionUtils.class);
   public static final int DEFAULT_RETRY_BACKOFF_BASE = 2;
-  public static final long METADATA_REFRESH_BACKOFF = 100L;
-  public static final long METADATA_REFRESH_BACKOFF_MAX = CommonClientConfigs.DEFAULT_RETRY_BACKOFF_MAX_MS;
-  public static final long METADATA_EXPIRY_MS = Long.MAX_VALUE;
   public static final Duration MIN_ISR_CACHE_CLEANER_PERIOD = Duration.ofMinutes(10);
   public static final Duration MIN_ISR_CACHE_CLEANER_INITIAL_DELAY = Duration.ofMinutes(0);
   // A special timestamp to indicate that a broker is a permanent part of recently removed or demoted broker set.
