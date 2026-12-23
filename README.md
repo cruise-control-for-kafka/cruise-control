@@ -47,7 +47,7 @@ Cruise Control for Apache Kafka
 
 ### Environment Requirements ###
 * The `main` branch of Cruise Control is compatible with Apache Kafka 2.5+.
-* This project requires Java 17.
+* This project requires Java 21.
 
 ### Quick Start ###
 0. Get Cruise Control
