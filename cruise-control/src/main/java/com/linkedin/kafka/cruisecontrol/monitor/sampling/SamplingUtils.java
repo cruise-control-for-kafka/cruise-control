@@ -1,5 +1,17 @@
 /*
  * Copyright 2019 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.monitor.sampling;
@@ -188,7 +200,10 @@ public final class SamplingUtils {
     PartitionMetricSample pms = new PartitionMetricSample(leaderId, tpDotNotHandled);
     int numLeaders = leaderDistribution.get(leaderId).get(tpDotNotHandled.topic());
     for (RawMetricType rawMetricType : RawMetricType.topicMetricTypes()) {
-      double sampleValue = numLeaders == 0 ? 0 : (brokerLoad.topicMetrics(tpWithDotHandled.topic(), rawMetricType)) / numLeaders;
+      // Topic-level replication bytes in is what this broker receives as a follower of other partitions of the topic, so it is not
+      // a load of the partitions that this broker leads. The inbound load of followers is derived from the leader bytes in.
+      double sampleValue = numLeaders == 0 || rawMetricType == TOPIC_REPLICATION_BYTES_IN
+                           ? 0 : (brokerLoad.topicMetrics(tpWithDotHandled.topic(), rawMetricType)) / numLeaders;
       MetricInfo metricInfo = commonMetricDef.metricInfo(KafkaMetricDef.forRawMetricType(rawMetricType).name());
       pms.record(metricInfo, sampleValue);
     }
