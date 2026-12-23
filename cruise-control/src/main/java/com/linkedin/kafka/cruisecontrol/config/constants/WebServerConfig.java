@@ -246,6 +246,15 @@ public final class WebServerConfig {
       + "If not set, it does not change the system defaults.";
 
   /**
+   * <code>webserver.ssl.named.groups</code>
+   */
+  public static final String WEBSERVER_SSL_NAMED_GROUPS_CONFIG = "webserver.ssl.named.groups";
+  public static final String DEFAULT_WEBSERVER_SSL_NAMED_GROUPS = null;
+  private static final String WEBSERVER_SSL_NAMED_GROUPS_DOC = "Sets the TLS named groups (key-exchange groups, "
+      + "e.g. x25519, secp256r1, X25519MLKEM768) for the webserver, in preference order. "
+      + "If not set, it does not change the system defaults.";
+
+  /**
    * <code>webserver.ssl.sts.enabled</code>
    */
   public static final String WEBSERVER_SSL_STS_ENABLED = "webserver.ssl.sts.enabled";
@@ -540,6 +549,11 @@ public final class WebServerConfig {
                             DEFAULT_WEBSERVER_SSL_EXCLUDE_PROTOCOLS,
                             ConfigDef.Importance.MEDIUM,
                             WEBSERVER_SSL_EXCLUDE_PROTOCOLS_DOC)
+                    .define(WEBSERVER_SSL_NAMED_GROUPS_CONFIG,
+                            ConfigDef.Type.LIST,
+                            DEFAULT_WEBSERVER_SSL_NAMED_GROUPS,
+                            ConfigDef.Importance.MEDIUM,
+                            WEBSERVER_SSL_NAMED_GROUPS_DOC)
                     .define(WEBSERVER_SSL_STS_ENABLED,
                             ConfigDef.Type.BOOLEAN,
                             DEFAULT_WEBSERVER_SSL_STS_ENABLED,

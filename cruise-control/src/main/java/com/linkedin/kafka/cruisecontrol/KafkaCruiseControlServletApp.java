@@ -22,6 +22,7 @@ import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import jakarta.servlet.ServletException;
+import javax.net.ssl.SSLParameters;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -57,7 +58,8 @@ public class KafkaCruiseControlServletApp extends KafkaCruiseControlApp {
         ServerConnector serverConnector;
         Boolean webserverSslEnable = _config.getBoolean(WebServerConfig.WEBSERVER_SSL_ENABLE_CONFIG);
         if (webserverSslEnable != null && webserverSslEnable) {
-            SslContextFactory.Server sslServerContextFactory = new SslContextFactory.Server();
+            SslContextFactory.Server sslServerContextFactory =
+                    new WebServerSslContextFactory(_config.getList(WebServerConfig.WEBSERVER_SSL_NAMED_GROUPS_CONFIG));
             sslServerContextFactory.setKeyStorePath(_config.getString(WebServerConfig.WEBSERVER_SSL_KEYSTORE_LOCATION_CONFIG));
             sslServerContextFactory.setKeyStorePassword(_config.getPassword(WebServerConfig.WEBSERVER_SSL_KEYSTORE_PASSWORD_CONFIG).value());
             sslServerContextFactory.setKeyManagerPassword(_config.getPassword(WebServerConfig.WEBSERVER_SSL_KEY_PASSWORD_CONFIG).value());
@@ -175,5 +177,28 @@ public class KafkaCruiseControlServletApp extends KafkaCruiseControlApp {
     @Override
     public String serverUrl() {
         return _server.getURI().toString();
+    }
+
+    /**
+     * An {@link SslContextFactory.Server} for the Cruise Control web server that applies additional TLS settings
+     * (currently the configured TLS named groups) on top of Jetty's protocol and cipher suite handling.
+     */
+    static class WebServerSslContextFactory extends SslContextFactory.Server {
+        private final String[] _namedGroups;
+
+        WebServerSslContextFactory(List<String> namedGroups) {
+            _namedGroups = (namedGroups == null || namedGroups.isEmpty())
+                    ? null : namedGroups.toArray(new String[0]);
+        }
+
+        @Override
+        public SSLParameters customize(SSLParameters sslParams) {
+            // Jetty applies the configured protocols and cipher suites here first.
+            SSLParameters params = super.customize(sslParams);
+            if (_namedGroups != null) {
+                params.setNamedGroups(_namedGroups);
+            }
+            return params;
+        }
     }
 }

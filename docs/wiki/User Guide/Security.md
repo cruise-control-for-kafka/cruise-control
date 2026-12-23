@@ -120,6 +120,11 @@ HTTPS can be configured with the following configs:
    to the Java version default.
 * `webserver.ssl.key.password`: This is the password of the key stored in the keystore.
 * `webserver.ssl.protocol`: The protocol to use for creating the SSL connection. By default it's "TLS".
+* `webserver.ssl.include.protocols`: The list of TLS protocols to enable for the webserver. If not set, the system defaults are used.
+* `webserver.ssl.exclude.protocols`: The list of TLS protocols (patterns) to exclude for the webserver. If not set, the system defaults are used.
+* `webserver.ssl.include.ciphers`: The list of cipher suites to enable for the webserver. If not set, the system defaults are used.
+* `webserver.ssl.exclude.ciphers`: The list of cipher suites (patterns) to exclude for the webserver. If not set, the system defaults are used.
+* `webserver.ssl.named.groups`: The list of TLS named groups (key-exchange groups, e.g. `x25519`, `secp256r1`, `X25519MLKEM768`) to enable for the webserver, in preference order. If not set, the system defaults are used.
 
 ## Authorization
 
