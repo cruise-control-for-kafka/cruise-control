@@ -8,7 +8,9 @@ import com.linkedin.cruisecontrol.detector.Anomaly;
 import com.linkedin.kafka.cruisecontrol.KafkaCruiseControl;
 import com.linkedin.kafka.cruisecontrol.config.KafkaCruiseControlConfig;
 import com.linkedin.kafka.cruisecontrol.monitor.ModelGeneration;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
@@ -17,7 +19,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.common.Cluster;
 import org.apache.kafka.common.Node;
+import org.apache.kafka.common.PartitionInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,6 +38,7 @@ import static com.linkedin.kafka.cruisecontrol.detector.AnomalyDetectorUtils.KAF
 public class DiskFailureDetector extends AbstractAnomalyDetector implements Runnable {
   private static final Logger LOG = LoggerFactory.getLogger(DiskFailureDetector.class);
   public static final String FAILED_DISKS_OBJECT_CONFIG = "failed.disks.object";
+  public static final String DISK_FAILURES_FIXABLE_CONFIG = "disk.failures.fixable.object";
   private final Admin _adminClient;
   private ModelGeneration _lastCheckedModelGeneration;
   private final KafkaCruiseControlConfig _config;
@@ -87,7 +92,8 @@ public class DiskFailureDetector extends AbstractAnomalyDetector implements Runn
         return;
       }
       Map<Integer, Map<String, Long>> failedDisksByBroker = new HashMap<>();
-      Set<Integer> aliveBrokers = _kafkaCruiseControl.kafkaCluster().nodes().stream().mapToInt(Node::id).boxed().collect(Collectors.toSet());
+      Cluster cluster = _kafkaCruiseControl.kafkaCluster();
+      Set<Integer> aliveBrokers = cluster.nodes().stream().mapToInt(Node::id).boxed().collect(Collectors.toSet());
       _adminClient.describeLogDirs(aliveBrokers).descriptions().forEach((broker, future) -> {
         try {
           future.get(_config.getLong(LOGDIR_RESPONSE_TIMEOUT_MS_CONFIG), TimeUnit.MILLISECONDS).forEach((logdir, info) -> {
@@ -100,10 +106,28 @@ public class DiskFailureDetector extends AbstractAnomalyDetector implements Runn
           LOG.warn("Retrieving logdir information for broker {} encountered exception {}.", broker, e);
         }
       });
+      Set<Integer> brokersWithOfflineReplicas = new HashSet<>();
+      Set<Integer> brokersWithMovableOfflineReplicas = new HashSet<>();
+      for (String topic : cluster.topics()) {
+        for (PartitionInfo partition : cluster.partitionsForTopic(topic)) {
+          for (Node offlineReplica : partition.offlineReplicas()) {
+            brokersWithOfflineReplicas.add(offlineReplica.id());
+            if (partition.leader() != null) {
+              brokersWithMovableOfflineReplicas.add(offlineReplica.id());
+            }
+          }
+        }
+      }
+      if (failedDisksByBroker.keySet().retainAll(brokersWithOfflineReplicas)) {
+        LOG.debug("Skipping failed disks of brokers without offline replicas. Brokers with offline replicas: {}.",
+                  brokersWithOfflineReplicas);
+      }
       if (!failedDisksByBroker.isEmpty()) {
+        boolean fixable = !Collections.disjoint(failedDisksByBroker.keySet(), brokersWithMovableOfflineReplicas);
         Map<String, Object> parameterConfigOverrides = new HashMap<>();
         parameterConfigOverrides.put(KAFKA_CRUISE_CONTROL_OBJECT_CONFIG, _kafkaCruiseControl);
         parameterConfigOverrides.put(FAILED_DISKS_OBJECT_CONFIG, failedDisksByBroker);
+        parameterConfigOverrides.put(DISK_FAILURES_FIXABLE_CONFIG, fixable);
         parameterConfigOverrides.put(ANOMALY_DETECTION_TIME_MS_OBJECT_CONFIG, _kafkaCruiseControl.timeMs());
         DiskFailures diskFailures = _config.getConfiguredInstance(DISK_FAILURES_CLASS_CONFIG,
                                                                   DiskFailures.class,
