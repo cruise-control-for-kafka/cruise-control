@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.cruisecontrol.monitor.sampling.aggregator;
@@ -16,7 +28,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 import static com.linkedin.cruisecontrol.monitor.sampling.aggregator.Extrapolation.FORCED_INSUFFICIENT;
@@ -413,6 +432,59 @@ public class MetricSampleAggregatorTest {
     MetricSampleCompleteness<String, IntegerEntity> completeness = aggregator.completeness(-1, Long.MAX_VALUE, options);
     for (double validPartitionRatio : completeness.validEntityRatioByWindowIndex().values()) {
       assertEquals(1.0, validPartitionRatio, EPSILON);
+    }
+  }
+
+  @Test
+  public void testAddNewEntitiesDuringWindowRollOut() throws Exception {
+    final int numRounds = 200;
+    final int numAdderThreads = 4;
+    final int numRollOutsPerRound = 20;
+    AggregationOptions<String, IntegerEntity> options =
+        new AggregationOptions<>(0, 0, 1, 5, Collections.emptySet(), AggregationOptions.Granularity.ENTITY, true);
+    ExecutorService executor = Executors.newFixedThreadPool(numAdderThreads + 1);
+    try {
+      for (int round = 0; round < numRounds; round++) {
+        MetricSampleAggregator<String, IntegerEntity> aggregator =
+            new MetricSampleAggregator<>(NUM_WINDOWS, WINDOW_MS, MIN_SAMPLES_PER_WINDOW, 0, _metricDef);
+        populateSampleAggregator(NUM_WINDOWS + 1, 1, aggregator);
+        AtomicInteger latestWindow = new AtomicInteger(NUM_WINDOWS);
+        AtomicInteger nextEntityId = new AtomicInteger();
+        AtomicBoolean rollOutsDone = new AtomicBoolean(false);
+        CyclicBarrier startBarrier = new CyclicBarrier(numAdderThreads + 1);
+        List<Future<?>> futures = new ArrayList<>();
+        for (int t = 0; t < numAdderThreads; t++) {
+          futures.add(executor.submit(() -> {
+            startBarrier.await();
+            do {
+              IntegerEntity entity = new IntegerEntity(ENTITY_GROUP_2, nextEntityId.getAndIncrement());
+              CruiseControlUnitTestUtils.populateSampleAggregator(1, 1, aggregator, entity, latestWindow.get(), WINDOW_MS, _metricDef);
+              CruiseControlUnitTestUtils.populateSampleAggregator(1, 1, aggregator, entity, latestWindow.get(), WINDOW_MS, _metricDef);
+            } while (!rollOutsDone.get());
+            return null;
+          }));
+        }
+        futures.add(executor.submit(() -> {
+          startBarrier.await();
+          for (int i = 1; i <= numRollOutsPerRound; i++) {
+            int window = NUM_WINDOWS + 2 * i;
+            CruiseControlUnitTestUtils.populateSampleAggregator(1, 1, aggregator, ENTITY1, window, WINDOW_MS, _metricDef);
+            latestWindow.set(window);
+          }
+          rollOutsDone.set(true);
+          return null;
+        }));
+        try {
+          for (Future<?> future : futures) {
+            future.get();
+          }
+          aggregator.completeness(-1, Long.MAX_VALUE, options);
+        } catch (ExecutionException | RuntimeException e) {
+          throw new AssertionError("Round " + round + " failed.", e);
+        }
+      }
+    } finally {
+      executor.shutdownNow();
     }
   }
 
