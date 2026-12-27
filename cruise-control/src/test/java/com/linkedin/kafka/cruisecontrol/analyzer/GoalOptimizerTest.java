@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.analyzer;
@@ -13,18 +25,23 @@ import com.linkedin.kafka.cruisecontrol.config.constants.MonitorConfig;
 import com.linkedin.kafka.cruisecontrol.executor.Executor;
 import com.linkedin.kafka.cruisecontrol.model.ClusterModel;
 import com.linkedin.kafka.cruisecontrol.monitor.LoadMonitor;
+import com.linkedin.kafka.cruisecontrol.monitor.ModelCompletenessRequirements;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import junit.framework.AssertionFailedError;
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.common.utils.MockTime;
 import org.apache.kafka.common.utils.Time;
 import org.easymock.EasyMock;
 import org.junit.Assert;
 import org.junit.Test;
+
+import static com.linkedin.kafka.cruisecontrol.monitor.task.LoadMonitorTaskRunner.LoadMonitorTaskRunnerState.RUNNING;
 
 
 public class GoalOptimizerTest {
@@ -88,11 +105,36 @@ public class GoalOptimizerTest {
     EasyMock.verify(clusterModel);
   }
 
+  @Test(timeout = 60000)
+  public void testPrecomputingContinuesAfterUnexpectedException() {
+    Properties props = new Properties();
+    props.setProperty(AnalyzerConfig.NUM_PROPOSAL_PRECOMPUTE_THREADS_CONFIG, "1");
+    LoadMonitor loadMonitor = EasyMock.mock(LoadMonitor.class);
+    GoalOptimizer goalOptimizer = createGoalOptimizer(props, loadMonitor, new MockTime(TimeUnit.MINUTES.toMillis(1)));
+
+    EasyMock.expect(loadMonitor.taskRunnerState()).andReturn(RUNNING).times(2);
+    EasyMock.expect(loadMonitor.meetCompletenessRequirements(EasyMock.anyObject(ModelCompletenessRequirements.class)))
+            .andThrow(new IllegalArgumentException("Index 22 is out of range [1, 21]"));
+    EasyMock.expect(loadMonitor.meetCompletenessRequirements(EasyMock.anyObject(ModelCompletenessRequirements.class)))
+            .andAnswer(() -> {
+              goalOptimizer.shutdown();
+              return false;
+            });
+    EasyMock.replay(loadMonitor);
+
+    goalOptimizer.run();
+    EasyMock.verify(loadMonitor);
+  }
+
   private GoalOptimizer createGoalOptimizer() {
     return createGoalOptimizer(new Properties());
   }
 
   private GoalOptimizer createGoalOptimizer(Properties overrideProps) {
+    return createGoalOptimizer(overrideProps, EasyMock.mock(LoadMonitor.class), Time.SYSTEM);
+  }
+
+  private GoalOptimizer createGoalOptimizer(Properties overrideProps, LoadMonitor loadMonitor, Time time) {
     Properties props = new Properties();
     props.setProperty(MonitorConfig.BOOTSTRAP_SERVERS_CONFIG, "bootstrap.servers");
     props.setProperty(AnalyzerConfig.NUM_PROPOSAL_PRECOMPUTE_THREADS_CONFIG, "0");
@@ -103,7 +145,7 @@ public class GoalOptimizerTest {
     props.putAll(overrideProps);
     KafkaCruiseControlConfig config = new KafkaCruiseControlConfig(props);
 
-    return new GoalOptimizer(config, EasyMock.mock(LoadMonitor.class), Time.SYSTEM, new MetricRegistry(),
+    return new GoalOptimizer(config, loadMonitor, time, new MetricRegistry(),
                              EasyMock.mock(Executor.class), EasyMock.mock(Admin.class));
   }
 }

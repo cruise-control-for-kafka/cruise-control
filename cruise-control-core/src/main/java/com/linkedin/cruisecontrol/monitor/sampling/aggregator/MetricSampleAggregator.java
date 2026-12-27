@@ -1,5 +1,17 @@
 /*
  * Copyright 2018 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.cruisecontrol.monitor.sampling.aggregator;
@@ -149,19 +161,20 @@ public class MetricSampleAggregator<G, E extends Entity<G>> extends LongGenerati
       return false;
     }
     boolean newWindowsRolledOut = maybeRollOutNewWindow(windowIndex);
-    RawMetricValues rawMetricValues =
-        _rawMetrics.computeIfAbsent(identity(sample.entity()), k -> {
-          // Need to grab the lock to make sure the raw value for this partition is updated correctly when
-          // the raw values was created in an existing window while a new window is being rolled out.
-          _windowRollingLock.lock();
-          try {
-            RawMetricValues rawValues = new RawMetricValues(_numWindowsToKeep, _minSamplesPerWindow, _metricDef.size());
-            rawValues.updateOldestWindowIndex(_oldestWindowIndex);
-            return rawValues;
-          } finally {
-            _windowRollingLock.unlock();
-          }
+    E entity = identity(sample.entity());
+    RawMetricValues rawMetricValues = _rawMetrics.get(entity);
+    if (rawMetricValues == null) {
+      _windowRollingLock.lock();
+      try {
+        rawMetricValues = _rawMetrics.computeIfAbsent(entity, k -> {
+          RawMetricValues rawValues = new RawMetricValues(_numWindowsToKeep, _minSamplesPerWindow, _metricDef.size());
+          rawValues.updateOldestWindowIndex(_oldestWindowIndex);
+          return rawValues;
         });
+      } finally {
+        _windowRollingLock.unlock();
+      }
+    }
     LOG.trace("Adding sample {} to window index {}", sample, windowIndex);
     rawMetricValues.addSample(sample, windowIndex, _metricDef);
     if (newWindowsRolledOut || windowIndex != _currentWindowIndex) {

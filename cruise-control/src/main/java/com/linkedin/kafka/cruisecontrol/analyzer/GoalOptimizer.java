@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.analyzer;
@@ -157,39 +169,44 @@ public class GoalOptimizer implements Runnable {
     while (!_shutdown && _numPrecomputingThreads > 0) {
       LoadMonitorTaskRunner.LoadMonitorTaskRunnerState loadMonitorTaskRunnerState = _loadMonitor.taskRunnerState();
       long sleepTimeMs = _proposalExpirationMs;
-      if (loadMonitorTaskRunnerState == LOADING || loadMonitorTaskRunnerState == BOOTSTRAPPING) {
-        LOG.info("Skipping proposal precomputing because load monitor is in {} state.", loadMonitorTaskRunnerState);
-        // Check in {@value HALF_MINUTE_IN_MS} to see if the load monitor state has changed.
-        sleepTimeMs = HALF_MINUTE_IN_MS;
-      } else if (!_loadMonitor.meetCompletenessRequirements(_requirementsWithAvailableValidWindows)) {
-        LOG.info("Skipping proposal precomputing because load monitor does not have enough snapshots.");
-        // Check in {@value HALF_MINUTE_IN_MS} to see if the load monitor has sufficient number of snapshots.
-        sleepTimeMs = HALF_MINUTE_IN_MS;
-      } else {
-        try {
-          if (!validCachedProposal()) {
-            if (LOG.isDebugEnabled()) {
-              LOG.debug("Invalidated cache. Model generation (cached: {}, current: {}).{}",
-                        _cachedProposals == null ? null : _cachedProposals.modelGeneration(),
-                        _loadMonitor.clusterModelGeneration(),
-                        _cachedProposals == null ? "" : String.format(" Cached was excluding default topics: %s.",
-                                                                      _cachedProposals.excludedTopics()));
-            }
-            clearCachedProposal();
-
-            long start = System.nanoTime();
-            // Proposal precomputation runs with the default topics to exclude, and allows capacity estimation.
-            computeCachedProposal(_allowCapacityEstimationOnProposalPrecompute);
-            _proposalComputationTimer.update(System.nanoTime() - start, TimeUnit.NANOSECONDS);
-          } else {
-            LOG.debug("Skipping proposal precomputing because the cached proposal result is still valid. "
-                      + "Cached generation: {}", _cachedProposals.modelGeneration());
-          }
-        } catch (KafkaCruiseControlException e) {
-          // Check in {@value HALF_MINUTE_IN_MS} to see if the ongoing execution has finished.
+      try {
+        if (loadMonitorTaskRunnerState == LOADING || loadMonitorTaskRunnerState == BOOTSTRAPPING) {
+          LOG.info("Skipping proposal precomputing because load monitor is in {} state.", loadMonitorTaskRunnerState);
+          // Check in {@value HALF_MINUTE_IN_MS} to see if the load monitor state has changed.
           sleepTimeMs = HALF_MINUTE_IN_MS;
-          LOG.debug("Skipping proposal precomputing because there is an ongoing execution.", e);
+        } else if (!_loadMonitor.meetCompletenessRequirements(_requirementsWithAvailableValidWindows)) {
+          LOG.info("Skipping proposal precomputing because load monitor does not have enough snapshots.");
+          // Check in {@value HALF_MINUTE_IN_MS} to see if the load monitor has sufficient number of snapshots.
+          sleepTimeMs = HALF_MINUTE_IN_MS;
+        } else {
+          try {
+            if (!validCachedProposal()) {
+              if (LOG.isDebugEnabled()) {
+                LOG.debug("Invalidated cache. Model generation (cached: {}, current: {}).{}",
+                          _cachedProposals == null ? null : _cachedProposals.modelGeneration(),
+                          _loadMonitor.clusterModelGeneration(),
+                          _cachedProposals == null ? "" : String.format(" Cached was excluding default topics: %s.",
+                                                                        _cachedProposals.excludedTopics()));
+              }
+              clearCachedProposal();
+
+              long start = System.nanoTime();
+              // Proposal precomputation runs with the default topics to exclude, and allows capacity estimation.
+              computeCachedProposal(_allowCapacityEstimationOnProposalPrecompute);
+              _proposalComputationTimer.update(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+            } else {
+              LOG.debug("Skipping proposal precomputing because the cached proposal result is still valid. "
+                        + "Cached generation: {}", _cachedProposals.modelGeneration());
+            }
+          } catch (KafkaCruiseControlException e) {
+            // Check in {@value HALF_MINUTE_IN_MS} to see if the ongoing execution has finished.
+            sleepTimeMs = HALF_MINUTE_IN_MS;
+            LOG.debug("Skipping proposal precomputing because there is an ongoing execution.", e);
+          }
         }
+      } catch (RuntimeException e) {
+        LOG.error("Unexpected exception in proposal precomputing, retrying in {} ms.", HALF_MINUTE_IN_MS, e);
+        sleepTimeMs = HALF_MINUTE_IN_MS;
       }
       long deadline = _time.milliseconds() + sleepTimeMs;
       if (!_shutdown && _time.milliseconds() < deadline) {
