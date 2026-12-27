@@ -31,6 +31,7 @@ import com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal;
 import com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal;
 import com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal;
 import com.linkedin.kafka.cruisecontrol.config.constants.AnalyzerConfig;
+import com.linkedin.kafka.cruisecontrol.config.constants.AnomalyDetectorConfig;
 import com.linkedin.kafka.cruisecontrol.config.constants.WebServerConfig;
 import com.linkedin.kafka.cruisecontrol.detector.AnomalyState;
 import com.linkedin.kafka.cruisecontrol.detector.TopicReplicationFactorAnomalyFinder;
@@ -56,6 +57,9 @@ public class DiskFailureIntegrationTest extends CruiseControlIntegrationTestHarn
   private static final short TOPIC0_REPLICATION_FACTOR = (short) 2;
   private static final int BROKER_ID_TO_CAUSE_DISK_FAILURE = 2;
   private static final int PARTITION_COUNT = 3;
+  private static final String DISK_FAILURE_DETECTION_INTERVAL_MS = "10000";
+  private static final Duration EMPTIED_DISK_CHECK_DURATION = Duration.ofSeconds(60);
+  private static final Duration EMPTIED_DISK_CHECK_INTERVAL = Duration.ofSeconds(5);
   private static final String CRUISE_CONTROL_KAFKA_CLUSTER_STATE_ENDPOINT =
       KAFKA_CRUISE_CONTROL_BASE_PATH + KAFKA_CLUSTER_STATE + "?verbose=true&json=true";
   private static final String CRUISE_CONTROL_STATE_ENDPOINT =
@@ -102,6 +106,7 @@ public class DiskFailureIntegrationTest extends CruiseControlIntegrationTestHarn
         .add(ReplicaCapacityGoal.class.getName())
         .add(DiskCapacityGoal.class.getName()).toString());
     configs.put(WebServerConfig.VERTX_ENABLED_CONFIG, String.valueOf(_vertxEnabled));
+    configs.put(AnomalyDetectorConfig.DISK_FAILURE_DETECTION_INTERVAL_MS_CONFIG, DISK_FAILURE_DETECTION_INTERVAL_MS);
 
     return configs;
   }
@@ -124,6 +129,20 @@ public class DiskFailureIntegrationTest extends CruiseControlIntegrationTestHarn
     waitForOfflineReplicaDetection();
     waitForDiskFailureFixStarted();
     waitForOfflineReplicasFixed();
+    verifyEmptiedDiskIsNotFixedAgain();
+  }
+
+  private void verifyEmptiedDiskIsNotFixedAgain() throws InterruptedException {
+    long deadlineMs = System.currentTimeMillis() + EMPTIED_DISK_CHECK_DURATION.toMillis();
+    while (System.currentTimeMillis() < deadlineMs) {
+      String responseMessage = KafkaCruiseControlIntegrationTestUtils
+          .callCruiseControl(_app.serverUrl(), CRUISE_CONTROL_STATE_ENDPOINT);
+      JSONArray diskFailureStatuses = JsonPath.read(responseMessage, "$.AnomalyDetectorState.recentDiskFailures[*].status");
+      if (diskFailureStatuses.size() != 1) {
+        throw new AssertionError("Expected only the first disk failure to be handled, but got " + diskFailureStatuses);
+      }
+      Thread.sleep(EMPTIED_DISK_CHECK_INTERVAL.toMillis());
+    }
   }
 
   private void waitForOfflineReplicasFixed() {
