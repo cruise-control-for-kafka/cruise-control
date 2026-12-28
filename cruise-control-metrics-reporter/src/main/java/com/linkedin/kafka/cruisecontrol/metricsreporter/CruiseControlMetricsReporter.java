@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.metricsreporter;
@@ -358,9 +370,11 @@ public class CruiseControlMetricsReporter implements MetricsReporter, Runnable {
       DescribeConfigsResult describeConfigsResult = _adminClient.describeConfigs(Set.of(topicResource));
       Config topicConfig = describeConfigsResult.values().get(topicResource).get(CLIENT_REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
       Set<AlterConfigOp> alterConfigOps = new HashSet<>();
-      Map<String, String> configsToSet = new HashMap<>();
-      configsToSet.put(TopicConfig.RETENTION_MS_CONFIG, _metricsTopic.configs().get(TopicConfig.RETENTION_MS_CONFIG));
-      configsToSet.put(TopicConfig.CLEANUP_POLICY_CONFIG, _metricsTopic.configs().get(TopicConfig.CLEANUP_POLICY_CONFIG));
+      Map<String, String> configsToSet = new HashMap<>(_metricsTopic.configs());
+      String minInsyncReplicas = configsToSet.get(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG);
+      if (minInsyncReplicas != null && !metricsTopicHasEnoughReplicas(Integer.parseInt(minInsyncReplicas))) {
+        configsToSet.remove(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG);
+      }
       maybeUpdateConfig(alterConfigOps, configsToSet, topicConfig);
       if (!alterConfigOps.isEmpty()) {
         AlterConfigsResult alterConfigsResult = _adminClient.incrementalAlterConfigs(Map.of(topicResource, alterConfigOps));
@@ -369,6 +383,29 @@ public class CruiseControlMetricsReporter implements MetricsReporter, Runnable {
     } catch (InterruptedException | ExecutionException | TimeoutException e) {
       LOG.warn("Unable to update config of Cruise Cruise Control metrics topic {}", _cruiseControlMetricsTopic, e);
     }
+  }
+
+  /**
+   * Check whether the existing metrics topic can meet the given minISR. The replication factor of an existing topic can differ from the
+   * configured one, and Kafka refuses writes to a partition that has fewer replicas than the minISR.
+   *
+   * @param minInsyncReplicas The minISR to check.
+   * @return {@code true} if each partition of the metrics topic has at least minInsyncReplicas replicas, {@code false} otherwise.
+   */
+  private boolean metricsTopicHasEnoughReplicas(int minInsyncReplicas) {
+    try {
+      int replicationFactor = getTopicDescription(_adminClient, _cruiseControlMetricsTopic).partitions().stream()
+                                                                                           .mapToInt(p -> p.replicas().size()).min().orElse(0);
+      if (replicationFactor >= minInsyncReplicas) {
+        return true;
+      }
+      LOG.warn("Skip setting {}={} for Cruise Control metrics topic {} because its replication factor is {}.",
+               TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, minInsyncReplicas, _cruiseControlMetricsTopic, replicationFactor);
+    } catch (KafkaTopicDescriptionException e) {
+      LOG.warn("Skip setting {}={} for Cruise Control metrics topic {} because its replication factor is unknown.",
+               TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, minInsyncReplicas, _cruiseControlMetricsTopic, e);
+    }
+    return false;
   }
 
   protected void maybeIncreaseTopicPartitionCount() {

@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import org.apache.kafka.clients.admin.TopicDescription;
@@ -36,6 +37,8 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.config.ConfigResource;
+import org.apache.kafka.common.config.TopicConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.Before;
 import org.junit.Test;
@@ -44,6 +47,7 @@ import org.testcontainers.kafka.KafkaContainer;
 import static com.linkedin.kafka.cruisecontrol.metricsreporter.CruiseControlMetricsReporter.DEFAULT_BOOTSTRAP_SERVERS_HOST;
 import static com.linkedin.kafka.cruisecontrol.metricsreporter.CruiseControlMetricsReporter.DEFAULT_BOOTSTRAP_SERVERS_PORT;
 import static com.linkedin.kafka.cruisecontrol.metricsreporter.CruiseControlMetricsReporterConfig.CRUISE_CONTROL_METRICS_TOPIC_AUTO_CREATE_CONFIG;
+import static com.linkedin.kafka.cruisecontrol.metricsreporter.CruiseControlMetricsReporterConfig.CRUISE_CONTROL_METRICS_TOPIC_MIN_INSYNC_REPLICAS_CONFIG;
 import static com.linkedin.kafka.cruisecontrol.metricsreporter.CruiseControlMetricsReporterConfig.CRUISE_CONTROL_METRICS_TOPIC_NUM_PARTITIONS_CONFIG;
 import static com.linkedin.kafka.cruisecontrol.metricsreporter.CruiseControlMetricsReporterConfig.CRUISE_CONTROL_METRICS_TOPIC_REPLICATION_FACTOR_CONFIG;
 import static com.linkedin.kafka.cruisecontrol.metricsreporter.metric.RawMetricType.*;
@@ -158,11 +162,28 @@ public class CruiseControlMetricsReporterTest extends CCKafkaClientsIntegrationT
   }
 
   @Test
-  public void testUpdatingMetricsTopicConfig() {
+  public void testUpdatingMetricsTopicConfig() throws Exception {
+    assertEquals("2", minInsyncReplicasAfterMetricsTopicUpdate("2"));
+  }
+
+  @Test
+  public void testMinInsyncReplicasAboveReplicationFactorIsNotApplied() throws Exception {
+    // The existing topic has two replicas, so the topic keeps the default of the cluster.
+    assertEquals("1", minInsyncReplicasAfterMetricsTopicUpdate("3"));
+  }
+
+  /**
+   * Restart a broker with an updated config for the existing metrics topic, and wait until the reporter updates the topic.
+   *
+   * @param minInsyncReplicas The minISR and the replication factor to configure for the metrics topic.
+   * @return The minISR of the metrics topic after the update.
+   */
+  private String minInsyncReplicasAfterMetricsTopicUpdate(String minInsyncReplicas) throws Exception {
     Map<String, TopicDescription> topicDescriptions =
       _cluster.waitForTopicMetadata(List.of(TOPIC), Duration.ofSeconds(5), Duration.ofSeconds(30), td -> true);
     TopicDescription topicDescription = topicDescriptions.get(TOPIC);
     assertEquals(1, topicDescription.partitions().size());
+    assertEquals(2, topicDescription.partitions().get(0).replicas().size());
 
     KafkaContainer broker = _cluster.getBrokers().get(0);
 
@@ -173,7 +194,8 @@ public class CruiseControlMetricsReporterTest extends CCKafkaClientsIntegrationT
     Map<Object, Object> brokerConfig = _cluster.getBrokerConfigs().get(0);
     brokerConfig.put(CRUISE_CONTROL_METRICS_TOPIC_AUTO_CREATE_CONFIG, "true");
     brokerConfig.put(CRUISE_CONTROL_METRICS_TOPIC_NUM_PARTITIONS_CONFIG, "2");
-    brokerConfig.put(CRUISE_CONTROL_METRICS_TOPIC_REPLICATION_FACTOR_CONFIG, "1");
+    brokerConfig.put(CRUISE_CONTROL_METRICS_TOPIC_REPLICATION_FACTOR_CONFIG, minInsyncReplicas);
+    brokerConfig.put(CRUISE_CONTROL_METRICS_TOPIC_MIN_INSYNC_REPLICAS_CONFIG, minInsyncReplicas);
 
     _cluster.overrideBrokerConfig(broker, brokerConfig);
 
@@ -186,6 +208,11 @@ public class CruiseControlMetricsReporterTest extends CCKafkaClientsIntegrationT
       List.of(TOPIC), Duration.ofSeconds(5), Duration.ofSeconds(30), td -> td.partitions().size() != oldPartitionCount);
     TopicDescription newTopicDescription = newTopicDescriptions.get(TOPIC);
     assertEquals(2, newTopicDescription.partitions().size());
+
+    // The reporter updates the topic config before it increases the partition count.
+    ConfigResource topicResource = new ConfigResource(ConfigResource.Type.TOPIC, TOPIC);
+    return _cluster.adminClient().describeConfigs(Set.of(topicResource)).all().get(30, TimeUnit.SECONDS)
+                   .get(topicResource).get(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG).value();
   }
 
   @Test
