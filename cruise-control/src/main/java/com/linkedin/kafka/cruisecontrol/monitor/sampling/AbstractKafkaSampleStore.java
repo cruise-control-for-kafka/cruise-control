@@ -1,5 +1,17 @@
 /*
  * Copyright 2021 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 package com.linkedin.kafka.cruisecontrol.monitor.sampling;
 
@@ -106,7 +118,8 @@ public abstract class AbstractKafkaSampleStore implements SampleStore {
   }
 
   static AtomicInteger storePartitionMetricSamples(MetricSampler.Samples samples, Producer<byte[], byte[]> producer,
-                                                   String partitionMetricSampleStoreTopic, Logger log) {
+                                                   String partitionMetricSampleStoreTopic,
+                                                   AtomicReference<Exception> firstFailure, Logger log) {
     final AtomicInteger metricSampleCount = new AtomicInteger(0);
     for (PartitionMetricSample sample : samples.partitionMetricSamples()) {
       producer.send(new ProducerRecord<>(partitionMetricSampleStoreTopic, null, sample.sampleTime(), null, sample.toBytes()),
@@ -114,7 +127,8 @@ public abstract class AbstractKafkaSampleStore implements SampleStore {
                       if (e == null) {
                         metricSampleCount.incrementAndGet();
                       } else {
-                        log.error("Failed to produce partition metric sample for {} of timestamp {} due to exception",
+                        firstFailure.compareAndSet(null, e);
+                        log.debug("Failed to produce partition metric sample for {} of timestamp {} due to exception",
                                   sample.entity().tp(), sample.sampleTime(), e);
                       }
                     });

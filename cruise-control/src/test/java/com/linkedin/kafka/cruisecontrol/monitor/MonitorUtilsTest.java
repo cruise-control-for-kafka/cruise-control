@@ -1,19 +1,40 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.monitor;
 
+import com.linkedin.cruisecontrol.monitor.sampling.aggregator.ValuesAndExtrapolations;
+import com.linkedin.kafka.cruisecontrol.common.Resource;
+import com.linkedin.kafka.cruisecontrol.config.BrokerCapacityConfigFileResolver;
+import com.linkedin.kafka.cruisecontrol.config.BrokerCapacityInfo;
+import com.linkedin.kafka.cruisecontrol.exception.BrokerCapacityResolutionException;
+import com.linkedin.kafka.cruisecontrol.model.ClusterModel;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
 import org.apache.kafka.common.Cluster;
 import org.apache.kafka.common.Node;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.Test;
 
+import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUnitTestUtils.getAggregatedMetricValues;
 import static com.linkedin.kafka.cruisecontrol.common.TestConstants.TOPIC0;
 import static com.linkedin.kafka.cruisecontrol.common.TestConstants.TOPIC1;
 import static com.linkedin.kafka.cruisecontrol.common.TestConstants.TOPIC2;
@@ -24,6 +45,8 @@ import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.NODE
 import static com.linkedin.kafka.cruisecontrol.monitor.MonitorUnitTestUtils.nodes;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 
@@ -128,5 +151,77 @@ public class MonitorUtilsTest {
     PartitionInfo badPartition = new PartitionInfo(TOPIC1, 1, NODE_0, singletonNode0, nodes());
     cluster = cluster.withPartitions(Collections.singletonMap(new TopicPartition(TOPIC1, 1), badPartition));
     assertTrue(MonitorUtils.hasPartitionsWithIsrGreaterThanReplicas(cluster));
+  }
+
+  @Test
+  public void testMissingPartitionPlacementRejectsInconsistentModel() throws Exception {
+    TopicPartition tp = new TopicPartition(TOPIC0, 0);
+    Cluster cluster = getCluster(Collections.singleton(tp));
+
+    IllegalStateException exception = assertThrows(IllegalStateException.class,
+        () -> populatePartition(cluster, tp, Collections.emptyMap()));
+    assertTrue(exception.getMessage().contains(tp.toString()));
+    assertTrue(exception.getMessage().contains("broker 0"));
+
+    ClusterModel model = populatePartition(cluster, tp,
+        Map.of(tp, Map.of(0, "/tmp/kafka-logs", 1, "/tmp/kafka-logs-1")));
+    assertEquals(2, model.partition(tp).replicas().size());
+    assertEquals(1, model.broker(0).disk("/tmp/kafka-logs").replicas().size());
+    assertEquals(1, model.broker(1).disk("/tmp/kafka-logs-1").replicas().size());
+    assertEquals(10.0, model.broker(1).disk("/tmp/kafka-logs-1").utilization(), 0.0);
+  }
+
+  @Test
+  public void testMissingOnlineReplicaPlacementRejectsInconsistentModel() {
+    TopicPartition tp = new TopicPartition(TOPIC0, 0);
+    Cluster cluster = getCluster(Collections.singleton(tp));
+
+    IllegalStateException exception = assertThrows(IllegalStateException.class,
+        () -> populatePartition(cluster, tp, Map.of(tp, Map.of(0, "/tmp/kafka-logs"))));
+    assertTrue(exception.getMessage().contains(tp.toString()));
+    assertTrue(exception.getMessage().contains("broker 1"));
+  }
+
+  @Test
+  public void testMissingOfflineReplicaPlacementPreservesReplica() throws Exception {
+    TopicPartition tp = new TopicPartition(TOPIC0, 0);
+    for (boolean brokerAlive : new boolean[]{true, false}) {
+      PartitionInfo partition = new PartitionInfo(TOPIC0, 0, NODE_0, nodes(), new Node[]{NODE_0},
+                                                  brokerAlive ? new Node[]{NODE_1} : new Node[0]);
+      Cluster cluster = new Cluster("cluster", brokerAlive ? Arrays.asList(NODE_0, NODE_1) : Collections.singleton(NODE_0),
+                                    Collections.singleton(partition), Collections.emptySet(), Collections.emptySet());
+      ClusterModel model = populatePartition(cluster, tp, Map.of(tp, Map.of(0, "/tmp/kafka-logs")));
+
+      assertEquals(2, model.partition(tp).replicas().size());
+      assertTrue(model.broker(1).replica(tp).isCurrentOffline());
+      assertNull(model.broker(1).replica(tp).disk());
+      assertEquals(10.0, model.broker(1).replica(tp).load().expectedUtilizationFor(Resource.DISK), 0.0);
+    }
+  }
+
+  @Test
+  public void testDeletedPartitionWithMissingPlacementIsIgnored() throws Exception {
+    TopicPartition tp = new TopicPartition(TOPIC0, 0);
+    ClusterModel model = populatePartition(getCluster(Collections.emptySet()), tp, Collections.emptyMap());
+    assertNull(model.partition(tp));
+  }
+
+  private ClusterModel populatePartition(Cluster cluster, TopicPartition tp,
+                                        Map<TopicPartition, Map<Integer, String>> placement)
+      throws TimeoutException, BrokerCapacityResolutionException {
+    BrokerCapacityConfigFileResolver resolver = new BrokerCapacityConfigFileResolver();
+    resolver.configure(Collections.singletonMap(BrokerCapacityConfigFileResolver.CAPACITY_CONFIG_FILE,
+                                                getClass().getClassLoader().getResource("testCapacityConfigJBOD.json").getFile()));
+    ClusterModel model = new ClusterModel(new ModelGeneration(0, 0), 1.0);
+    for (Node node : cluster.nodes()) {
+      model.createRack(node.rack());
+      BrokerCapacityInfo capacity = resolver.capacityForBroker(node.rack(), node.host(), node.id(), 1000, false);
+      model.createBroker(node.rack(), node.host(), node.id(), capacity, true);
+    }
+    ValuesAndExtrapolations values = new ValuesAndExtrapolations(getAggregatedMetricValues(0, 0, 0, 10), Collections.emptyMap());
+    values.setWindows(Collections.singletonList(1L));
+    MonitorUtils.populatePartitionLoad(cluster, model, tp, values, placement, resolver, false);
+    MonitorUtils.setBadBrokerState(model, cluster);
+    return model;
   }
 }

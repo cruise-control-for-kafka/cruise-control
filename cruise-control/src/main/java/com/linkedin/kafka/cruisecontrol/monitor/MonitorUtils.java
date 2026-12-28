@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.monitor;
@@ -411,6 +423,7 @@ public final class MonitorUtils {
    * @param replicaPlacementInfo The distribution of replicas over broker logdirs if available, {@code null} otherwise.
    * @param brokerCapacityConfigResolver The resolver for retrieving broker capacities.
    * @param allowCapacityEstimation whether allow capacity estimation in cluster model if the underlying live broker capacity is unavailable.
+   * @throws IllegalStateException If replica placement was requested but is missing for an online replica.
    */
   static void populatePartitionLoad(Cluster cluster,
                                     ClusterModel clusterModel,
@@ -424,6 +437,7 @@ public final class MonitorUtils {
     // If partition info does not exist, the topic may have been deleted.
     if (partitionInfo != null) {
       Set<Integer> aliveBrokers = cluster.nodes().stream().mapToInt(Node::id).boxed().collect(Collectors.toSet());
+      Map<Integer, String> partitionPlacement = replicaPlacementInfo == null ? null : replicaPlacementInfo.get(tp);
       boolean needToAdjustCpuUsage = true;
       Set<Integer> deadBrokersWithUnknownCapacity = new HashSet<>();
       for (int index = 0; index < partitionInfo.replicas().length; index++) {
@@ -457,9 +471,14 @@ public final class MonitorUtils {
         boolean isOffline = Arrays.stream(partitionInfo.offlineReplicas())
                                   .anyMatch(offlineReplica -> offlineReplica.id() == replica.id());
 
-        String logdir = replicaPlacementInfo == null ? null : replicaPlacementInfo.get(tp).get(replica.id());
+        String logdir = partitionPlacement == null ? null : partitionPlacement.get(replica.id());
+        if (replicaPlacementInfo != null && logdir == null && aliveBrokers.contains(replica.id()) && !isOffline) {
+          throw new IllegalStateException(String.format("Missing replica placement information for %s on broker %d. "
+                                                        + "Cluster metadata and logdir information may be inconsistent due to "
+                                                        + "cluster churn, please retry.", tp, replica.id()));
+        }
         // If the replica's logdir is null, it is either because replica placement information is not populated for the cluster
-        // model or this replica is hosted on a dead disk and is not considered for intra-broker replica operations.
+        // model or this replica is offline and is not considered for intra-broker replica operations.
         clusterModel.createReplica(rack, replica.id(), tp, index, isLeader, isOffline, logdir, false);
         clusterModel.setReplicaLoad(rack,
                                     replica.id(),

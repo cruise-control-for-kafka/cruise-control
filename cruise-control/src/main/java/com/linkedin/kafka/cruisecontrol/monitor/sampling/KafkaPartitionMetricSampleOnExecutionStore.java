@@ -1,5 +1,17 @@
 /*
  * Copyright 2021 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.monitor.sampling;
@@ -8,6 +20,7 @@ import com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.slf4j.Logger;
@@ -88,8 +101,14 @@ public class KafkaPartitionMetricSampleOnExecutionStore extends AbstractKafkaSam
 
   @Override
   public void storeSamples(MetricSampler.Samples samples) {
-    AtomicInteger metricSampleCount = storePartitionMetricSamples(samples, _producer, _partitionMetricSampleStoreTopic, LOG);
+    AtomicReference<Exception> firstFailure = new AtomicReference<>();
+    AtomicInteger metricSampleCount = storePartitionMetricSamples(samples, _producer, _partitionMetricSampleStoreTopic, firstFailure, LOG);
     _producer.flush();
+    if (firstFailure.get() != null) {
+      LOG.error("Failed to store {} of {} partition metric samples to Kafka. First failure:",
+                samples.partitionMetricSamples().size() - metricSampleCount.get(), samples.partitionMetricSamples().size(),
+                firstFailure.get());
+    }
     if (LOG.isDebugEnabled()) {
       LOG.debug("Stored {} partition metric samples to Kafka", metricSampleCount.get());
     }

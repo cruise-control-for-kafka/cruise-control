@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.metricsreporter;
@@ -75,6 +87,7 @@ public class CruiseControlMetricsReporter implements MetricsReporter, Runnable {
   private int _brokerId;
   private long _lastReportingTime = System.currentTimeMillis();
   private int _numMetricSendFailure = 0;
+  private volatile Exception _lastMetricSendFailure;
   private volatile boolean _shutdown = false;
   private NewTopic _metricsTopic;
   private Admin _adminClient;
@@ -426,7 +439,7 @@ public class CruiseControlMetricsReporter implements MetricsReporter, Runnable {
         }
         // Log failures if there is any.
         if (_numMetricSendFailure > 0) {
-          LOG.warn("Failed to send {} metrics for time {}", _numMetricSendFailure, now);
+          LOG.warn("Failed to send {} metrics for time {}. Last failure: {}", _numMetricSendFailure, now, String.valueOf(_lastMetricSendFailure));
         }
         _numMetricSendFailure = 0;
         long nextReportTime = now + _reportingIntervalMs;
@@ -462,7 +475,8 @@ public class CruiseControlMetricsReporter implements MetricsReporter, Runnable {
     LOG.debug("Sending Cruise Control metric {}.", ccm);
     _producer.send(producerRecord, (recordMetadata, e) -> {
       if (e != null) {
-        LOG.warn("Failed to send Cruise Control metric: {}, cause of failure: {}", ccm, e.getMessage());
+        LOG.debug("Failed to send Cruise Control metric: {}, cause of failure: {}", ccm, e.getMessage());
+        _lastMetricSendFailure = e;
         _numMetricSendFailure++;
       }
     });
