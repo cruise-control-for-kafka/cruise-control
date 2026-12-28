@@ -1,5 +1,17 @@
 /*
  * Copyright 2020 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.detector;
@@ -33,6 +45,7 @@ import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.consumpti
 import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.createTopic;
 import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.maybeIncreasePartitionCount;
 import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.maybeUpdateTopicConfig;
+import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.minInsyncReplicas;
 import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.sanityCheckOffsetFetch;
 import static com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils.wrapTopic;
 import static com.linkedin.kafka.cruisecontrol.detector.AnomalyDetectorUtils.ANOMALY_DETECTION_TIME_MS_OBJECT_CONFIG;
@@ -54,6 +67,8 @@ import static com.linkedin.kafka.cruisecontrol.detector.notifier.KafkaAnomalyTyp
  *   from (default: {@link #DEFAULT_MAINTENANCE_EVENT_TOPIC}).</li>
  *   <li>{@link #MAINTENANCE_EVENT_TOPIC_REPLICATION_FACTOR_CONFIG}: The config for the replication factor of the maintenance
  *   event topic (default: min({@link #DEFAULT_MAINTENANCE_EVENT_TOPIC_REPLICATION_FACTOR}, broker-count-in-the-cluster)).</li>
+ *   <li>{@link #MAINTENANCE_EVENT_TOPIC_MIN_INSYNC_REPLICAS_CONFIG}: The config for the min insync replicas of the maintenance
+ *   event topic (default: not set).</li>
  *   <li>{@link #MAINTENANCE_EVENT_TOPIC_PARTITION_COUNT_CONFIG}: The config for the partition count of the maintenance
  *   event topic (default: {@link #DEFAULT_MAINTENANCE_EVENT_TOPIC_PARTITION_COUNT}).</li>
  *   <li>{@link #MAINTENANCE_EVENT_TOPIC_RETENTION_MS_CONFIG}: The config for the retention of the maintenance event topic
@@ -81,6 +96,7 @@ public class MaintenanceEventTopicReader implements MaintenanceEventReader {
   public static final String DEFAULT_MAINTENANCE_EVENT_TOPIC = "__MaintenanceEvent";
   public static final String MAINTENANCE_EVENT_TOPIC_REPLICATION_FACTOR_CONFIG = "maintenance.event.topic.replication.factor";
   public static final short DEFAULT_MAINTENANCE_EVENT_TOPIC_REPLICATION_FACTOR = 2;
+  public static final String MAINTENANCE_EVENT_TOPIC_MIN_INSYNC_REPLICAS_CONFIG = "maintenance.event.topic.min.insync.replicas";
   public static final String MAINTENANCE_EVENT_TOPIC_PARTITION_COUNT_CONFIG = "maintenance.event.topic.partition.count";
   public static final int DEFAULT_MAINTENANCE_EVENT_TOPIC_PARTITION_COUNT = 8;
   public static final String MAINTENANCE_EVENT_TOPIC_RETENTION_MS_CONFIG = "maintenance.event.topic.retention.ms";
@@ -313,7 +329,8 @@ public class MaintenanceEventTopicReader implements MaintenanceEventReader {
     long retentionMs = maintenanceEventTopicRetentionMs(config);
     int partitionCount = maintenanceEventTopicPartitionCount(config);
 
-    NewTopic maintenanceEventTopic = wrapTopic(_maintenanceEventTopic, partitionCount, replicationFactor, retentionMs);
+    NewTopic maintenanceEventTopic = wrapTopic(_maintenanceEventTopic, partitionCount, replicationFactor,
+                                               minInsyncReplicas(config, MAINTENANCE_EVENT_TOPIC_MIN_INSYNC_REPLICAS_CONFIG), retentionMs);
     maybeCreateOrUpdateTopic(adminClient, maintenanceEventTopic);
   }
 
@@ -324,6 +341,7 @@ public class MaintenanceEventTopicReader implements MaintenanceEventReader {
    *   <li>fewer than the requested number of partitions, increase the count to the requested value</li>
    *   <li>a different retention, then update the retention to the requested value</li>
    *   <li>a different cleanup policy, update the cleanup policy to the requested value</li>
+   *   <li>a different min insync replicas, update it to the requested value (if any) unless the topic has fewer replicas</li>
    * </ul>
    *
    * Note that the replication factor is not adjusted if an existing maintenance event topic has a different replication

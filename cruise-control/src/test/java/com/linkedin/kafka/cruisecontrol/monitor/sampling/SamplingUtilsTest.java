@@ -1,11 +1,24 @@
 /*
  * Copyright 2020 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.monitor.sampling;
 
 import com.linkedin.kafka.cruisecontrol.KafkaCruiseControlUtils;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -82,6 +95,72 @@ public class SamplingUtilsTest {
     boolean updateTopicConfig = maybeUpdateTopicConfig(adminClient, topicToUpdateConfigs);
     EasyMock.verify(adminClient, describeConfigsResult, describedConfigsFuture, topicConfig, alterConfigsResult);
     assertTrue(updateTopicConfig);
+  }
+
+  @Test
+  public void testMaybeUpdateTopicConfigAppliesMinInsyncReplicas() throws InterruptedException, ExecutionException, TimeoutException {
+    verifyMinInsyncReplicasUpdate(2, true);
+    verifyMinInsyncReplicasUpdate(3, true);
+  }
+
+  @Test
+  public void testMaybeUpdateTopicConfigSkipsMinInsyncReplicasAboveReplicationFactor()
+      throws InterruptedException, ExecutionException, TimeoutException {
+    verifyMinInsyncReplicasUpdate(1, false);
+  }
+
+  @Test
+  public void testMaybeUpdateTopicConfigSkipsMinInsyncReplicasIfReplicationFactorIsUnknown()
+      throws InterruptedException, ExecutionException, TimeoutException {
+    verifyMinInsyncReplicasUpdate(null, false);
+  }
+
+  /**
+   * Update an existing topic to a min insync replicas of 2 and a new retention.
+   *
+   * @param currentReplicationFactor The replication factor of the existing topic, or {@code null} if the topic cannot be described.
+   * @param expectMinInsyncReplicasUpdate Whether the update must contain the min insync replicas. It must always contain the retention.
+   */
+  private static void verifyMinInsyncReplicasUpdate(Integer currentReplicationFactor, boolean expectMinInsyncReplicasUpdate)
+      throws InterruptedException, ExecutionException, TimeoutException {
+    Admin adminClient = EasyMock.createMock(Admin.class);
+    DescribeConfigsResult describeConfigsResult = EasyMock.createMock(DescribeConfigsResult.class);
+    DescribeTopicsResult describeTopicsResult = EasyMock.createMock(DescribeTopicsResult.class);
+    KafkaFuture<TopicDescription> topicDescriptionFuture = EasyMock.createMock(KafkaFuture.class);
+    AlterConfigsResult alterConfigsResult = EasyMock.createMock(AlterConfigsResult.class);
+
+    Config currentConfig = new Config(List.of(new ConfigEntry(TopicConfig.CLEANUP_POLICY_CONFIG, DEFAULT_CLEANUP_POLICY),
+                                              new ConfigEntry(TopicConfig.RETENTION_MS_CONFIG, MOCK_CURRENT_RETENTION_MS),
+                                              new ConfigEntry(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, "1")));
+    EasyMock.expect(adminClient.describeConfigs(Collections.singleton(MOCK_TOPIC_RESOURCE))).andReturn(describeConfigsResult);
+    EasyMock.expect(describeConfigsResult.values()).andReturn(Map.of(MOCK_TOPIC_RESOURCE, KafkaFuture.completedFuture(currentConfig)));
+
+    EasyMock.expect(adminClient.describeTopics(Collections.singletonList(MOCK_TOPIC))).andReturn(describeTopicsResult);
+    EasyMock.expect(describeTopicsResult.topicNameValues()).andReturn(Map.of(MOCK_TOPIC, topicDescriptionFuture));
+    if (currentReplicationFactor == null) {
+      EasyMock.expect(topicDescriptionFuture.get(CLIENT_REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)).andThrow(new TimeoutException());
+    } else {
+      List<Node> replicas = Collections.nCopies(currentReplicationFactor, MOCK_NODE);
+      TopicDescription topicDescription = new TopicDescription(
+          MOCK_TOPIC, false, List.of(new TopicPartitionInfo(0, MOCK_NODE, Collections.nCopies(3, MOCK_NODE), replicas),
+                                     new TopicPartitionInfo(1, MOCK_NODE, replicas, replicas)));
+      EasyMock.expect(topicDescriptionFuture.get(CLIENT_REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)).andReturn(topicDescription);
+    }
+
+    Set<AlterConfigOp> expectedOps = new HashSet<>();
+    expectedOps.add(new AlterConfigOp(new ConfigEntry(TopicConfig.RETENTION_MS_CONFIG, Long.toString(MOCK_DESIRED_RETENTION_MS)),
+                                      AlterConfigOp.OpType.SET));
+    if (expectMinInsyncReplicasUpdate) {
+      expectedOps.add(new AlterConfigOp(new ConfigEntry(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, "2"), AlterConfigOp.OpType.SET));
+    }
+    EasyMock.expect(adminClient.incrementalAlterConfigs(Collections.singletonMap(MOCK_TOPIC_RESOURCE, expectedOps)))
+            .andReturn(alterConfigsResult);
+    EasyMock.expect(alterConfigsResult.values()).andReturn(Map.of(MOCK_TOPIC_RESOURCE, KafkaFuture.completedFuture(null)));
+    EasyMock.replay(adminClient, describeConfigsResult, describeTopicsResult, topicDescriptionFuture, alterConfigsResult);
+
+    assertTrue(maybeUpdateTopicConfig(adminClient, wrapTopic(MOCK_TOPIC, MOCK_PARTITION_COUNT, MOCK_REPLICATION_FACTOR, (short) 2,
+                                                             MOCK_DESIRED_RETENTION_MS)));
+    EasyMock.verify(adminClient, describeConfigsResult, describeTopicsResult, topicDescriptionFuture, alterConfigsResult);
   }
 
   @Test

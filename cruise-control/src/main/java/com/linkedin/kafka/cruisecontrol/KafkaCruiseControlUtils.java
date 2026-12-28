@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol;
@@ -167,6 +179,18 @@ public final class KafkaCruiseControlUtils {
   }
 
   /**
+   * Retrieve the optional min insync replicas of a topic that Cruise Control manages.
+   *
+   * @param configs The configurations for Cruise Control.
+   * @param configName The name of the min insync replicas config.
+   * @return The configured min insync replicas, or {@code null} if it is not set.
+   */
+  public static Short minInsyncReplicas(Map<String, ?> configs, String configName) {
+    String value = (String) configs.get(configName);
+    return value == null || value.isEmpty() ? null : Short.valueOf(value);
+  }
+
+  /**
    * Creates the given topic if it does not exist.
    *
    * @param adminClient The adminClient to send createTopics request.
@@ -245,6 +269,28 @@ public final class KafkaCruiseControlUtils {
   }
 
   /**
+   * Same as {@link #wrapTopic(String, int, short, long)}, but with an optional min insync replicas.
+   *
+   * @param topic The name of the topic.
+   * @param partitionCount Desired partition count.
+   * @param replicationFactor Desired replication factor.
+   * @param minInsyncReplicas Desired min insync replicas, or {@code null} to leave the config of the topic as it is.
+   * @param retentionMs Desired retention in milliseconds.
+   * @return A wrapper around the topic with the given desired properties.
+   */
+  public static NewTopic wrapTopic(String topic, int partitionCount, short replicationFactor, Short minInsyncReplicas, long retentionMs) {
+    NewTopic newTopic = wrapTopic(topic, partitionCount, replicationFactor, retentionMs);
+    if (minInsyncReplicas != null) {
+      if (minInsyncReplicas <= 0 || minInsyncReplicas > replicationFactor) {
+        throw new IllegalArgumentException(String.format("Min insync replicas (%d) must be positive and cannot be greater than the replication"
+                                                         + " factor (%d) for the topic (%s).", minInsyncReplicas, replicationFactor, topic));
+      }
+      newTopic.configs().put(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, minInsyncReplicas.toString());
+    }
+    return newTopic;
+  }
+
+  /**
    * Add config altering operations to the given configs to alter for configs that differ between current and desired.
    *
    * @param configsToAlter A set of config altering operations to be populated.
@@ -264,6 +310,7 @@ public final class KafkaCruiseControlUtils {
 
   /**
    * Update topic configurations with the desired configs specified in the given topicToUpdateConfigs.
+   * The desired min insync replicas is skipped if the existing topic has fewer replicas, because Kafka would then refuse writes to it.
    *
    * @param adminClient The adminClient to send describeConfigs and incrementalAlterConfigs requests.
    * @param topicToUpdateConfigs Existing topic to update selected configs if needed -- cannot be {@code null}.
@@ -283,8 +330,17 @@ public final class KafkaCruiseControlUtils {
     }
 
     // Update configs if needed.
-    Map<String, String> desiredConfig = topicToUpdateConfigs.configs();
-    if (desiredConfig != null) {
+    if (topicToUpdateConfigs.configs() != null) {
+      Map<String, String> desiredConfig = new HashMap<>(topicToUpdateConfigs.configs());
+      String minInsyncReplicas = desiredConfig.get(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG);
+      if (minInsyncReplicas != null) {
+        Integer replicationFactor = currentReplicationFactor(adminClient, topicName);
+        if (replicationFactor == null || replicationFactor < Integer.parseInt(minInsyncReplicas)) {
+          LOG.warn("Skip setting {}={} for topic {} because its replication factor is {}.", TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG,
+                   minInsyncReplicas, topicName, replicationFactor == null ? "unknown" : replicationFactor);
+          desiredConfig.remove(TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG);
+        }
+      }
       Set<AlterConfigOp> alterConfigOps = new HashSet<>();
       maybeUpdateConfig(alterConfigOps, desiredConfig, topicConfig);
       if (!alterConfigOps.isEmpty()) {
@@ -300,6 +356,22 @@ public final class KafkaCruiseControlUtils {
     }
 
     return true;
+  }
+
+  /**
+   * @param adminClient The adminClient to send the describeTopics request.
+   * @param topicName The name of the existing topic.
+   * @return The lowest replication factor among the partitions of the topic, or {@code null} if the topic cannot be described.
+   */
+  private static Integer currentReplicationFactor(Admin adminClient, String topicName) {
+    try {
+      return adminClient.describeTopics(Collections.singletonList(topicName)).topicNameValues()
+                        .get(topicName).get(CLIENT_REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        .partitions().stream().mapToInt(partition -> partition.replicas().size()).min().orElse(0);
+    } catch (InterruptedException | ExecutionException | TimeoutException e) {
+      LOG.warn("Replication factor check for topic {} failed due to failure to describe the topic.", topicName, e);
+      return null;
+    }
   }
 
   /**
