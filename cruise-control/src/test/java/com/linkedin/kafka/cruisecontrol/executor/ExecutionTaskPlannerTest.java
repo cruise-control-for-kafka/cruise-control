@@ -1,5 +1,17 @@
 /*
  * Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.linkedin.kafka.cruisecontrol.executor;
@@ -471,6 +483,41 @@ public class ExecutionTaskPlannerTest {
     planner.clear();
     assertEquals(0, planner.remainingLeadershipMovements().size());
     assertEquals(0, planner.remainingIntraBrokerReplicaMovements().size());
+    EasyMock.verify(mockAdminClient);
+  }
+
+  @Test
+  public void testNoLeaderMovementForStaleIntraBrokerProposal() throws Exception {
+    // The proposal was generated while broker 0 led the partition. By planning time, broker 2 leads it.
+    ReplicaPlacementInfo r0d0 = new ReplicaPlacementInfo(0, "d0");
+    ReplicaPlacementInfo r0d1 = new ReplicaPlacementInfo(0, "d1");
+    ReplicaPlacementInfo r2d0 = new ReplicaPlacementInfo(2, "d0");
+    TopicPartition tp = new TopicPartition(TOPIC2, 0);
+    ExecutionProposal proposal = new ExecutionProposal(tp, 4, r0d0, Arrays.asList(r0d0, r2d0), Arrays.asList(r0d1, r2d0));
+
+    Constructor<DescribeReplicaLogDirsResult> resultConstructor = DescribeReplicaLogDirsResult.class.getDeclaredConstructor(Map.class);
+    resultConstructor.setAccessible(true);
+    Constructor<ReplicaLogDirInfo> infoConstructor =
+        ReplicaLogDirInfo.class.getDeclaredConstructor(String.class, long.class, String.class, long.class);
+    infoConstructor.setAccessible(true);
+    Admin mockAdminClient = EasyMock.mock(Admin.class);
+    EasyMock.expect(mockAdminClient.describeReplicaLogDirs(anyObject()))
+            .andReturn(resultConstructor.newInstance(Collections.singletonMap(
+                new TopicPartitionReplica(TOPIC2, 0, 0), completedFuture(infoConstructor.newInstance("d0", 0L, null, -1L)))));
+    EasyMock.replay(mockAdminClient);
+
+    Node[] replicas = {_expectedNodes.get(2), _expectedNodes.get(0)};
+    Cluster cluster = new Cluster(null, _expectedNodes,
+                                  Collections.singleton(new PartitionInfo(TOPIC2, 0, replicas[0], replicas, replicas)),
+                                  Collections.emptySet(), Collections.emptySet());
+
+    ExecutionTaskPlanner planner =
+        new ExecutionTaskPlanner(mockAdminClient, new KafkaCruiseControlConfig(KafkaCruiseControlUnitTestUtils.getKafkaCruiseControlProperties()));
+    planner.addExecutionProposals(Collections.singletonList(proposal), new StrategyOptions.Builder(cluster).build(), null);
+
+    assertEquals(1, planner.remainingIntraBrokerReplicaMovements().size());
+    assertEquals(0, planner.remainingInterBrokerReplicaMovements().size());
+    assertEquals(0, planner.remainingLeadershipMovements().size());
     EasyMock.verify(mockAdminClient);
   }
 
